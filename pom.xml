@@ -19,6 +19,7 @@
 
     <modules>
         <module>eureka-server</module>
+        <module>feign-demo</module>
     </modules>
 
     <properties>

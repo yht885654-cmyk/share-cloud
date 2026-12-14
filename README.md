@@ -1,23 +1,28 @@
-# Spring Cloud 小组协作工程（父工程 + Eureka 注册中心）
+# Spring Cloud 小组协作工程（父工程 + Eureka 注册中心 + Feign 服务调用）
 
-一个 Maven 父子工程，演示小组用 GitHub 进行协作开发、并用 Eureka 搭建服务注册中心。
-本仓库当前包含 **父工程骨架** 与 **注册中心服务端**。
+一个 Maven 父子工程，演示小组用 GitHub 进行协作开发、用 Eureka 搭建服务注册中心，并用 OpenFeign 实现服务调用。
+本仓库包含 **父工程骨架**、**注册中心服务端** 与 **Feign 调用演示**。
 
 | 模块 | 端口 | 说明 |
 |---|---|---|
 | share-cloud-parent（父 pom） | — | 统一 Spring Boot / Spring Cloud 版本、统一 JDK 与插件配置，聚合子模块 |
 | eureka-server | 8761 | Eureka 注册中心，提供服务的注册与发现 |
+| feign-demo | 8080 | Feign 调用演示（消费者）：不依赖注册中心，用 url 直连生产服务 |
 
-技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、JDK 17、Maven 父子工程。
+技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、JDK 17、Maven 父子工程。
+
+> 分工：本仓库只实现第 1 项（GitHub 协作）、第 2 项（父工程 + 注册中心）、第 4 项（Feign 服务调用）；
+> 第 3 项「生产服务 + 消费服务」由组员各自负责，不放在本仓库。feign-demo 是第 4 项的调用演示，
+> 它调用的生产服务由组员提供（默认地址 `http://localhost:8081/producerget`）。
 
 ## 一、工程搭建
 
 - 父 `pom.xml` 继承 `spring-boot-starter-parent`，在 `dependencyManagement` 里导入 `spring-cloud-dependencies`，
   子模块不再重复写版本号。
-- 子模块继承父工程，只声明自己需要的 `spring-cloud-starter-netflix-eureka-server`。
+- 子模块继承父工程，只声明自己需要的依赖。
 - 每个子模块都配置 `spring-boot-maven-plugin`，`mvn package` 后可直接 `java -jar` 运行。
 
-## 二、注册中心
+## 二、注册中心（Eureka）
 
 `eureka-server/src/main/resources/application.yml`：
 
@@ -35,16 +40,96 @@ eureka:
     enable-self-preservation: false
 ```
 
-启动后访问 <http://localhost:8761/>，页面上 “Instances currently registered with Eureka” 列表即为注册到该中心的服务；
+启动后访问 <http://localhost:8761/>，“Instances currently registered with Eureka” 列表即为已注册服务；
 生产服务、消费服务把 `eureka.client.service-url.defaultZone` 指向 `http://localhost:8761/eureka/` 即可完成注册。
 
-## 三、启动方式
+## 三、Feign 服务调用（第 4 项）
+
+依赖（feign-demo 的 `pom.xml`）：
+
+```xml
+<dependency>
+    <groupId>org.springframework.cloud</groupId>
+    <artifactId>spring-cloud-starter-openfeign</artifactId>
+</dependency>
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+</dependency>
+```
+
+启动类加注解，指定 Feign 接口所在包：
+
+```java
+@SpringBootApplication
+@EnableFeignClients(basePackages = "com.yht.feign")
+public class FeignDemoApplication { ... }
+```
+
+Feign 调用接口（`com.yht.feign.FeignProducerClient`）：
+
+```java
+// name 是请求接口服务的唯一标识，必须加上，但只有配置 eureka 的时候，这个属性才生效
+// url 是请求的接口服务 IP + 端口，如果配置了 eureka，则该属性可以不配
+@FeignClient(name = "producer", url = "http://localhost:8081")
+public interface FeignProducerClient {
+
+    // 抽象方法：要求与请求接口服务中的方法同名 / 同参 / 同返回值
+    @GetMapping("/producerget")
+    String prodcuerget();
+}
+```
+
+消费者控制器（`com.yht.feign.ConsumerController`）：
+
+```java
+@RestController
+public class ConsumerController {
+
+    @Autowired
+    private FeignProducerClient feignProducerClient;   // 注入 Feign 接口
+
+    @GetMapping("/consumerget")
+    public String consumerget() {
+        return feignProducerClient.prodcuerget();      // 调用 Feign 接口里的抽象方法
+    }
+}
+```
+
+生产服务（组员负责）需提供对应接口：
+
+```java
+@RestController
+public class ProducerController {
+    @GetMapping("/producerget")
+    public String prodcuerget() {
+        return "producer controller!!!";
+    }
+}
+```
+
+实测：生产服务在 `8081`、feign-demo 在 `8080`，访问 <http://localhost:8080/consumerget> 返回
+`producer controller!!!`（截图见 `docs/screenshots/feign-consumerget.png`）。
+
+### 7.2 如果接入 Eureka
+
+若生产服务已注册到 Eureka，Feign 接口去掉 `url`，由 Eureka 解析服务名对应的 IP + 端口：
+
+```java
+@FeignClient(name = "producer")   // 由 eureka 去解析该标识所对应的 ip+port
+public interface FeignProducerClient { ... }
+```
+
+此时 feign-demo 需要额外加 `spring-cloud-starter-netflix-eureka-client` 依赖，并在 `application.yml` 里配置
+`eureka.client.service-url.defaultZone: http://localhost:8761/eureka/`。
+
+## 四、启动方式
 
 方式一（脚本，推荐）：
 
 ```
-双击 start-all.bat      # 会先检查 jar，没有就自动 mvn package，然后后台启动并等到 8761 就绪
-双击 stop-all.bat       # 停止注册中心
+双击 start-all.bat      # 检查 jar（缺则自动 mvn package）→ 启动 eureka-server(8761) + feign-demo(8080)
+双击 stop-all.bat       # 停止这两个服务
 ```
 
 方式二（IDEA / 命令行）：
@@ -52,9 +137,12 @@ eureka:
 ```
 mvn -DskipTests clean package
 java -jar eureka-server/target/eureka-server-1.0.0.jar
+java -jar feign-demo/target/feign-demo-1.0.0.jar
 ```
 
-## 四、协作流程（GitHub）
+注意：`/consumerget` 能否返回内容取决于组员的生产服务（`localhost:8081`）是否已启动。
+
+## 五、协作流程（GitHub）
 
 1. 从 `main` 拉功能分支：`git switch -c feature/<功能>`
 2. 本地提交后推送：`git push -u origin feature/<功能>`
@@ -65,9 +153,10 @@ java -jar eureka-server/target/eureka-server-1.0.0.jar
 
 - `main`：可运行的主干
 - `feature/eureka-server`：注册中心模块
-- 其他成员按模块各开 `feature/producer-client`、`feature/consumer-client` 等分支
+- `feature/feign-demo`：Feign 服务调用演示
+- 组员按模块各开自己的 `feature/producer-client`、`feature/consumer-client` 等分支
 
-## 五、目录结构
+## 六、目录结构
 
 ```
 share-cloud/
@@ -76,7 +165,14 @@ share-cloud/
 │   ├── pom.xml
 │   └── src/main/java/com/yht/eureka/EurekaServerApplication.java
 │   └── src/main/resources/application.yml
+├── feign-demo/                 Feign 调用演示（第 4 项）
+│   ├── pom.xml
+│   └── src/main/java/com/yht/feign/
+│       ├── FeignDemoApplication.java
+│       ├── FeignProducerClient.java
+│       └── ConsumerController.java
+│   └── src/main/resources/application.yml
 ├── docs/                       说明文档与运行截图
-├── start-all.bat / stop-all.bat
+├── start-all.bat / stop-all.bat（+ .ps1）
 └── README.md
 ```
