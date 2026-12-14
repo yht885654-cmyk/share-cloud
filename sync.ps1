@@ -23,6 +23,19 @@ if (Test-Path $Lock) {
 }
 "$PID" | Set-Content -Path $Lock -Encoding UTF8
 
+# 0) 代理没开时直接跳过本轮，避免每 5 分钟重复写失败日志
+$proxy = (git config --global --get http.proxy) 2>$null
+if ($proxy -match '127\.0\.0\.1:7890') {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try { $ok = $tcp.ConnectAsync('127.0.0.1', 7890).Wait(600) } catch { $ok = $false }
+    $tcp.Close()
+    if (-not $ok) {
+        Write-Log "[skip] 代理 127.0.0.1:7890 未启动，本轮跳过"
+        Remove-Item $Lock -Force -ErrorAction SilentlyContinue
+        exit 0
+    }
+}
+
 try {
     Set-Location $Repo
 

@@ -174,5 +174,14 @@ share-cloud/
 │   └── src/main/resources/application.yml
 ├── docs/                       说明文档与运行截图
 ├── start-all.bat / stop-all.bat（+ .ps1）
+├── sync.bat / sync.ps1 / sync-hidden.vbs   三方自动同步
 └── README.md
 ```
+
+## 七、三方同步（本地 / GitHub / Copilot 应用）
+
+- 本地 `E:\deepseek\share-cloud` 是唯一工作目录；`C:\Users\asus\.copilot\repos\share-cloud` 是指向它的目录联接（Junction），在 Copilot 应用里改文件 = 改这里。
+- 计划任务 `share-cloud-sync` 每 5 分钟执行一次，动作是 `wscript.exe sync-hidden.vbs`（隐藏运行，不弹窗）→ `sync.bat` → `sync.ps1`：先 `git pull --rebase --autostash`，有改动就提交，再 `git push`。
+- 代理（127.0.0.1:7890）没开时脚本自动跳过本轮，不报错、不刷日志；代理恢复后下一轮自动补同步。
+- 手动同步：双击 `sync.bat`，或 `schtasks /Run /TN share-cloud-sync`；查看日志 `logs\sync.log`。
+- 详细说明见 `docs\同步说明.md`。
