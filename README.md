@@ -144,10 +144,23 @@ java -jar feign-demo/target/feign-demo-1.0.0.jar
 
 ## 五、协作流程（GitHub）
 
+0. **先给写权限**：仓库所有者进入 Settings → Collaborators（新界面为 Collaborators and teams / access）→ Add people → 输入组员的 GitHub 用户名 → 角色选 Write → 添加；组员到 GitHub 通知或邮箱里点 Accept invitation 接受邀请。没有这一步，组员在网页上「Add file → Upload files」会被 403 拒绝，`git push` 也会报 `Permission to ... denied`。
+   - HTTPS 推送不能用账号密码，需用 GitHub Desktop / VS Code 的 GitHub 登录，或在 GitHub → Settings → Developer settings → Personal access tokens 生成 token 当密码；
+   - 不想加协作者的话，组员可先 Fork 本仓库，在自己的 fork 里上传文件后发起 Pull Request。
 1. 从 `main` 拉功能分支：`git switch -c feature/<功能>`
 2. 本地提交后推送：`git push -u origin feature/<功能>`
 3. 在 GitHub 上发起 Pull Request，评审通过后合并到 `main`
 4. 合并后回到 `main` 拉取最新代码，再开下一个分支
+
+常见报错对照：
+
+| 现象 | 原因 | 解决 |
+| --- | --- | --- |
+| 网页上传报 `You need write access` / 403 | 还不是协作者 | 所有者按上面第 0 步邀请并接受 |
+| `Permission to ... denied` / `403` | 登录的不是被邀请的账号 | 核对 `git config user.name`、凭据管理器里的 GitHub 账号 |
+| `Support for password authentication was removed` | 用密码做 HTTPS 凭据 | 改用 GitHub Desktop 登录或 PAT |
+| `Updates were rejected ... fetch first` / `non-fast-forward` | 远端 main 已有新提交（历史被改写过） | 先 `git pull --rebase origin main`，或从最新 main 重新切分支 |
+| `failed to connect` / timeout | 访问不了 GitHub | 大学生网络可挂代理：`git config --global http.proxy http://127.0.0.1:7890` |
 
 分支约定：
 
