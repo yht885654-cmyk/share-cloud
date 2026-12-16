@@ -1,19 +1,27 @@
-# Spring Cloud 小组协作工程（父工程 + Eureka 注册中心 + Feign 服务调用）
+# Spring Cloud 小组协作工程（Eureka + OpenFeign + Resilience4j 熔断降级）
 
-一个 Maven 父子工程，演示小组用 GitHub 进行协作开发、用 Eureka 搭建服务注册中心，并用 OpenFeign 实现服务调用。
-本仓库包含 **父工程骨架**、**注册中心服务端** 与 **Feign 调用演示**。
+一个 Maven 父子工程，演示用 GitHub 进行小组协作开发：用 Eureka 搭建服务注册中心，生产服务注册、消费服务发现并通过 OpenFeign 远程调用，
+再在消费服务上用 Resilience4j 做熔断、降级。
 
 | 模块 | 端口 | 说明 |
 |---|---|---|
 | share-cloud-parent（父 pom） | — | 统一 Spring Boot / Spring Cloud 版本、统一 JDK 与插件配置，聚合子模块 |
-| eureka-server | 8761 | Eureka 注册中心，提供服务的注册与发现 |
-| feign-demo | 8080 | Feign 调用演示（消费者）：不依赖注册中心，用 url 直连生产服务 |
+| eureka-server | 8761 | 注册中心，提供服务的注册与发现 |
+| message-client | 8081 | 生产服务（消息服务）：Eureka 客户端，提供 `/message/send` 接口 |
+| user-client | 8082 | 消费服务（用户服务）：Eureka 客户端 + OpenFeign 调用生产服务 + Resilience4j 熔断降级 |
+| feign-demo | 8080 | 1214 课 7.1 基础 Feign 演示：用 `url` 直连生产服务，不经注册中心 |
 
-技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、JDK 17、Maven 父子工程。
+技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、JDK 17、Maven 父子工程。
 
-> 分工：本仓库只实现第 1 项（GitHub 协作）、第 2 项（父工程 + 注册中心）、第 4 项（Feign 服务调用）；
-> 第 3 项「生产服务 + 消费服务」由组员各自负责，不放在本仓库。feign-demo 是第 4 项的调用演示，
-> 它调用的生产服务由组员提供（默认地址 `http://localhost:8081/producerget`）。
+与作业要求的对应关系：
+
+| 要求 | 实现位置 |
+|---|---|
+| 1. 使用 Git 进行项目协作 | 本仓库（分支、提交记录、PR 流程见第七节） |
+| 2. 组长：工程搭建 + 创建注册中心 | 父 `pom.xml` + `eureka-server`（8761） |
+| 3. 组员：完成一个生产 / 一个消费 | `message-client`（生产，8081）+ `user-client`（消费，8082） |
+| 4. 使用 Feign 实现服务调用 | `user-client` 的 `FeignMessageController`（按服务名调用）；`feign-demo`（url 直连的基础用法） |
+| 5. 熔断降级（1215 课） | `user-client` 的 Resilience4j 配置 + `@CircuitBreaker` + `MessageClientFallbackFactory` |
 
 ## 一、工程搭建
 
@@ -38,35 +46,50 @@ eureka:
       defaultZone: http://localhost:8761/eureka/
   server:
     enable-self-preservation: false
+    eviction-interval-timer-in-ms: 5000   # 演示用：剔除下线实例的间隔调短
 ```
 
-启动后访问 <http://localhost:8761/>，“Instances currently registered with Eureka” 列表即为已注册服务；
-生产服务、消费服务把 `eureka.client.service-url.defaultZone` 指向 `http://localhost:8761/eureka/` 即可完成注册。
+启动后访问 <http://localhost:8761/>，“Instances currently registered with Eureka” 列表里能看到
+`MESSAGE-CLIENT`、`USER-CLIENT` 两个服务为 `UP`。两个客户端都把 `eureka.client.service-url.defaultZone` 指向
+`http://localhost:8761/eureka/` 完成注册，并把 `lease-renewal-interval-in-seconds` 调成 5 秒、
+`lease-expiration-duration-in-seconds` 调成 10 秒（演示用，停掉生产服务后注册中心约 10 秒就会把它剔除）。
 
-## 三、Feign 服务调用（第 4 项）
+## 三、生产服务与消费服务（第 3 项）
 
-依赖（feign-demo 的 `pom.xml`）：
+### 3.1 生产服务 message-client（端口 8081）
 
-```xml
-<dependency>
-    <groupId>org.springframework.cloud</groupId>
-    <artifactId>spring-cloud-starter-openfeign</artifactId>
-</dependency>
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-web</artifactId>
-</dependency>
-```
-
-启动类加注解，指定 Feign 接口所在包：
+Eureka 客户端，应用名 `message-client`。`MessageController`：
 
 ```java
-@SpringBootApplication
-@EnableFeignClients(basePackages = "com.yht.feign")
-public class FeignDemoApplication { ... }
+@RestController
+@RequestMapping("/message")
+public class MessageController {
+
+    @GetMapping("/send")
+    public String send() {
+        return "send a message successfully !!!!";
+    }
+}
 ```
 
-Feign 调用接口（`com.yht.feign.FeignProducerClient`）：
+另外为了兼容 1214 课 7.1 的基础 Feign 演示，`ProducerController` 还保留了 `GET /producerget`（返回 `producer controller!!!`）。
+
+### 3.2 消费服务 user-client（端口 8082）
+
+Eureka 客户端，应用名 `user-client`。调用链：`UserController → UserService → FeignMessageController → message-client`。
+
+- `UserController`：`GET /user/regist`，调用 `userService.regist()`
+- `UserServiceImpl`：通过注入的 Feign 接口远程调用生产服务（见第四、五节）
+- `FeignMessageController`：`@FeignClient(name = "message-client")`，由 Eureka 把服务名解析成 IP + 端口
+
+实测：两个服务都启动后访问 <http://localhost:8082/user/regist>，返回
+`User regist success -service :send a message successfully !!!!`（截图 `docs/screenshots/user-regist-ok.png`）。
+
+## 四、Feign 服务调用（第 4 项）
+
+### 4.1 基础用法：url 直连（feign-demo，8080，1214 课 7.1）
+
+依赖 `spring-cloud-starter-openfeign` + `spring-cloud-starter-web`；启动类加 `@EnableFeignClients(basePackages = "com.yht.feign")`。
 
 ```java
 // name 是请求接口服务的唯一标识，必须加上，但只有配置 eureka 的时候，这个属性才生效
@@ -79,8 +102,6 @@ public interface FeignProducerClient {
     String prodcuerget();
 }
 ```
-
-消费者控制器（`com.yht.feign.ConsumerController`）：
 
 ```java
 @RestController
@@ -96,40 +117,159 @@ public class ConsumerController {
 }
 ```
 
-生产服务（组员负责）需提供对应接口：
+访问 <http://localhost:8080/consumerget> 返回 `producer controller!!!`（截图 `docs/screenshots/feign-consumerget.png`）。
+
+### 4.2 结合 Eureka：按服务名调用（user-client，8082，1214 课 7.2 / 1215 课）
+
+生产服务注册到 Eureka 后，Feign 接口去掉 `url`，只保留服务名，由注册中心解析 IP + 端口：
 
 ```java
-@RestController
-public class ProducerController {
-    @GetMapping("/producerget")
-    public String prodcuerget() {
-        return "producer controller!!!";
+@FeignClient(name = "message-client", fallbackFactory = MessageClientFallbackFactory.class)
+public interface FeignMessageController {
+
+    @GetMapping("/message/send")   // 被调方的方法
+    String send();
+}
+```
+
+`@EnableFeignClients(basePackages = "com.yht.user.feign")` 扫描该接口。
+
+## 五、熔断降级（Resilience4j，1215 课 8.x）
+
+### 5.1 概念
+
+- 熔断器是有限状态机：`CLOSED`（正常放行、统计成功/失败/慢调用）→ 失败率或慢调用率达到阈值 → `OPEN`（直接拒绝请求、快速失败，不再调用下游）
+  → 等待一段时间 → `HALF_OPEN`（放行少量试探请求）→ 试探成功回 `CLOSED`，失败回到 `OPEN`。
+- 降级是熔断的出口动作：`@CircuitBreaker` 保护的方法抛出异常时，优先匹配 `fallbackMethod` 指定的降级方法。
+  降级方法的签名规则：返回类型与原方法一致；参数列表与原方法一致，最后追加一个 `Exception` 参数接收异常。
+- Feign 层面可用 `fallbackFactory` 做降级；`fallbackFactory` 和 `@CircuitBreaker` 可以同时存在，通常保证一种方式作为主要的降级入口。
+
+### 5.2 消费服务改动
+
+1）`user-client/pom.xml` 增加依赖：
+
+```xml
+<!-- resilience4j 熔断降级的核心依赖 -->
+<dependency>
+    <groupId>org.springframework.cloud</groupId>
+    <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+</dependency>
+<!-- @CircuitBreaker 要生效就必须依赖 AOP，进行切面织入 -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-aop</artifactId>
+</dependency>
+```
+
+2）`user-client/src/main/resources/application.yml` 打开开关并配置熔断器参数：
+
+```yaml
+spring:
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true      # 打开此开关，feign 客户端的方法才会被 circuitbreaker 包裹
+                           # 注意：讲义里写的是 enable，实测 Spring 不识别，必须写 enabled
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5            # 统计失败率前的最小请求数
+        failure-rate-threshold: 50            # 失败率的阈值
+        slow-call-duration-threshold: 2s      # 慢调用的时间界限
+        slow-call-rate-threshold: 50          # 慢调用比例阈值
+        wait-duration-in-open-state: 10s      # open 进入多久后进入 half_open
+        permitted-number-of-calls-in-half-open-state: 3   # half_open 允许的试探请求数
+        record-exceptions:
+          - feign.FeignException
+          - java.lang.Exception
+        ignore-exceptions:
+          - java.lang.IllegalArgumentException
+    instances:
+      messageClient:
+        base-config: default
+        failure-rate-threshold: 60
+```
+
+3）service 层面的熔断降级：`UserServiceImpl`
+
+```java
+@Service
+public class UserServiceImpl implements UserService {
+
+    @Autowired
+    private FeignMessageController messageController;   // 引入 Feign 接口依赖对象
+
+    @CircuitBreaker(name = "messageClient", fallbackMethod = "sendFallback")
+    @Override
+    public String regist() {
+        return "User regist success -service :" + messageController.send();
+    }
+
+    public String sendFallback(Exception e) {   // 与原方法同返回值，参数最后追加 Exception
+        return "熔断降级：调用失败===" + e.getMessage();
     }
 }
 ```
 
-实测：生产服务在 `8081`、feign-demo 在 `8080`，访问 <http://localhost:8080/consumerget> 返回
-`producer controller!!!`（截图见 `docs/screenshots/feign-consumerget.png`）。
-
-### 7.2 如果接入 Eureka
-
-若生产服务已注册到 Eureka，Feign 接口去掉 `url`，由 Eureka 解析服务名对应的 IP + 端口：
+4）Feign 层面的熔断降级：`MessageClientFallbackFactory`
 
 ```java
-@FeignClient(name = "producer")   // 由 eureka 去解析该标识所对应的 ip+port
-public interface FeignProducerClient { ... }
+@Component
+public class MessageClientFallbackFactory implements FallbackFactory<FeignMessageController> {
+
+    @Override
+    public FeignMessageController create(Throwable cause) {
+        return new FeignMessageController() {   // 匿名内部类
+            @Override
+            public String send() {
+                return "Feign降级兜底==========" + cause.getMessage();
+            }
+        };
+    }
+}
 ```
 
-此时 feign-demo 需要额外加 `spring-cloud-starter-netflix-eureka-client` 依赖，并在 `application.yml` 里配置
-`eureka.client.service-url.defaultZone: http://localhost:8761/eureka/`。
+并在 Feign 接口的注解里关联：`@FeignClient(name = "message-client", fallbackFactory = MessageClientFallbackFactory.class)`。
 
-## 四、启动方式
+### 5.3 实测结果
+
+| 步骤 | 操作 | 实际返回 | 状态 |
+|---|---|---|---|
+| 1 | 正常访问 `GET http://localhost:8082/user/regist` | `User regist success -service :send a message successfully !!!!` | CLOSED |
+| 2 | 停止 message-client，连续访问 `/user/regist` | 前 4 次约 1 秒后返回 `User regist success -service :Feign降级兜底==========TimeLimiter 'FeignMessageControllersend' recorded a timeout exception.` | 失败累计中 |
+| 3 | 第 5 次起继续访问 | 约 15 毫秒返回 `User regist success -service :Feign降级兜底==========CircuitBreaker 'FeignMessageControllersend' is OPEN and does not permit further calls` | OPEN（快速失败） |
+| 4 | 等 10 秒后再访问 | 进入 `HALF_OPEN` 放行试探请求；生产服务还没起来时试探超时，再次回到 `OPEN` | HALF_OPEN → OPEN |
+| 5 | 重新启动 message-client，继续访问 | 先返回 503 兜底（注册表/负载均衡缓存还没刷新），随后恢复 `User regist success -service :send a message successfully !!!!` | HALF_OPEN → CLOSED |
+
+截图：`docs/screenshots/user-regist-ok.png`（正常）、`user-regist-fallback.png`（超时降级）、`user-regist-open.png`（熔断 OPEN）。
+
+> 说明：Feign 方法开头的 `Feign降级兜底==========` 来自回调的 `MessageClientFallbackFactory`；
+> 因为它在 Feign 层已经把异常“接住”并返回了托底字符串，所以 service 层的 `@CircuitBreaker` 把它当成一次正常返回，
+> `sendFallback`（`熔断降级：调用失败===`）这次的演示里没有触发——这正对应课件里说的「两种降级方式可以同时存在，通常保证一种作为主要的降级入口」。
+> 当生产服务恢复了但注册表还没刷新时，返回的是带 `Load balancer does not contain an instance for the service message-client` 的兜底串。
+
+### 5.4 演示步骤
+
+1. 双击 `start-all.bat`，等 1–2 分钟，四个端口就绪（8761 / 8081 / 8082 / 8080）；
+2. 浏览器打开 <http://localhost:8761/>，看到 `MESSAGE-CLIENT`、`USER-CLIENT` 均为 UP；
+3. 打开 <http://localhost:8082/user/regist>，看到 `…send a message successfully !!!!`；
+4. 结束 message-client（任务管理器结束对应 java，或命令行 `taskkill`），反复刷新 `/user/regist`：
+   到 `Feign降级兜底…TimeLimiter…` 和 `…CircuitBreaker … is OPEN…` 截图；
+5. 等 10 秒后再访问，看到 `HALF_OPEN` 试探；
+6. 重新 `start-all.bat`（会补起 message-client），等注册表刷新后再访问，恢复成功。
+
+## 六、启动方式
 
 方式一（脚本，推荐）：
 
 ```
-双击 start-all.bat      # 检查 jar（缺则自动 mvn package）→ 启动 eureka-server(8761) + feign-demo(8080)
-双击 stop-all.bat       # 停止这两个服务
+双击 start-all.bat      # 检查 jar（缺则自动 mvn package）→ 依次启动 eureka-server(8761) → message-client(8081)
+                        #   → 等 MESSAGE-CLIENT 在 Eureka 注册成功 → user-client(8082) → feign-demo(8080)
+双击 stop-all.bat       # 停止以上四个服务（按 jar 名精确匹配，不误伤其它 java 进程）
 ```
 
 方式二（IDEA / 命令行）：
@@ -137,12 +277,15 @@ public interface FeignProducerClient { ... }
 ```
 mvn -DskipTests clean package
 java -jar eureka-server/target/eureka-server-1.0.0.jar
+java -jar message-client/target/message-client-1.0.0.jar
+java -jar user-client/target/user-client-1.0.0.jar
 java -jar feign-demo/target/feign-demo-1.0.0.jar
 ```
 
-注意：`/consumerget` 能否返回内容取决于组员的生产服务（`localhost:8081`）是否已启动。
+注意：先起 eureka-server，再起 message-client，最后起 user-client；user-client 启动时会从 Eureka 拉注册表，
+生产服务还没注册时直接调用会走降级兜底。
 
-## 五、协作流程（GitHub）
+## 七、协作流程（GitHub）
 
 0. **先给写权限**：仓库所有者进入 Settings → Collaborators（新界面为 Collaborators and teams / access）→ Add people → 输入组员的 GitHub 用户名 → 角色选 Write → 添加；组员到 GitHub 通知或邮箱里点 Accept invitation 接受邀请。没有这一步，组员在网页上「Add file → Upload files」会被 403 拒绝，`git push` 也会报 `Permission to ... denied`。
    - HTTPS 推送不能用账号密码，需用 GitHub Desktop / VS Code 的 GitHub 登录，或在 GitHub → Settings → Developer settings → Personal access tokens 生成 token 当密码；
@@ -166,32 +309,34 @@ java -jar feign-demo/target/feign-demo-1.0.0.jar
 
 - `main`：可运行的主干
 - `feature/eureka-server`：注册中心模块
-- `feature/feign-demo`：Feign 服务调用演示
-- 组员按模块各开自己的 `feature/producer-client`、`feature/consumer-client` 等分支
+- `feature/feign-demo`：基础 Feign 调用演示
+- `feature/message-user-client`：生产服务 + 消费服务 + 熔断降级（本次合入 main）
 
-## 六、目录结构
+## 八、目录结构
 
 ```
 share-cloud/
-├── pom.xml                     父工程
-├── eureka-server/              注册中心
-│   ├── pom.xml
-│   └── src/main/java/com/yht/eureka/EurekaServerApplication.java
-│   └── src/main/resources/application.yml
-├── feign-demo/                 Feign 调用演示（第 4 项）
-│   ├── pom.xml
-│   └── src/main/java/com/yht/feign/
-│       ├── FeignDemoApplication.java
-│       ├── FeignProducerClient.java
-│       └── ConsumerController.java
-│   └── src/main/resources/application.yml
-├── docs/                       说明文档与运行截图
+├── pom.xml                     父工程（eureka-server / message-client / user-client / feign-demo）
+├── eureka-server/              注册中心（8761）
+├── message-client/             生产服务（8081）
+│   └── src/main/java/com/yht/message/
+│       ├── MessageClientApplication.java
+│       └── controller/MessageController.java（/message/send）、ProducerController.java（/producerget，兼容 feign-demo）
+├── user-client/                消费服务（8082）：Eureka 客户端 + Feign + Resilience4j
+│   └── src/main/java/com/yht/user/
+│       ├── UserClientApplication.java
+│       ├── controller/UserController.java        /user/regist
+│       ├── service/UserService.java、service/impl/UserServiceImpl.java（@CircuitBreaker）
+│       ├── feign/FeignMessageController.java      @FeignClient(name = "message-client", fallbackFactory = …)
+│       └── component/MessageClientFallbackFactory.java
+├── feign-demo/                 1214 课 7.1 基础 Feign 演示（8080，url 直连）
+├── docs/                       说明文档与运行截图（eureka-8761、feign-consumerget、user-regist-ok/fallback/open）
 ├── start-all.bat / stop-all.bat（+ .ps1）
 ├── sync.bat / sync.ps1 / sync-hidden.vbs   三方自动同步
 └── README.md
 ```
 
-## 七、三方同步（本地 / GitHub / Copilot 应用）
+## 九、三方同步（本地 / GitHub / Copilot 应用）
 
 - 本地 `E:\deepseek\share-cloud` 是唯一工作目录；`C:\Users\asus\.copilot\repos\share-cloud` 是指向它的目录联接（Junction），在 Copilot 应用里改文件 = 改这里。
 - 计划任务 `share-cloud-sync` 每 5 分钟执行一次，动作是 `wscript.exe sync-hidden.vbs`（隐藏运行，不弹窗）→ `sync.bat` → `sync.ps1`：先 `git pull --rebase --autostash`，有改动就提交，再 `git push`。

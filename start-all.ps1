@@ -1,7 +1,8 @@
-﻿# 启动 eureka-server（8761）与 feign-demo（8080）
-# 说明：feign-demo 是第 4 项「用 Feign 实现服务调用」的演示模块，
-#       它调用的是生产服务（组员负责，默认地址 http://localhost:8081/producerget）。
-#       生产服务未启动时，本脚本只保证 feign-demo 的 8080 端口在监听。
+﻿# 启动 share-cloud 全部服务：
+#   eureka-server 8761  → 注册中心
+#   message-client 8081 → 生产服务（Eureka 客户端，提供 /message/send、/producerget）
+#   user-client  8082 → 消费服务（Eureka 客户端，OpenFeign 调用 message-client，带 Resilience4j 熔断降级）
+#   feign-demo   8080 → 1214 课 7.1 基础 Feign 演示（用 url 直连生产服务 http://localhost:8081/producerget）
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -9,8 +10,10 @@ $logs = Join-Path $PSScriptRoot "logs"
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 
 $apps = @(
-    @{ Name = "eureka-server"; Jar = "eureka-server\target\eureka-server-1.0.0.jar"; Port = 8761; Health = "http://localhost:8761/" },
-    @{ Name = "feign-demo";    Jar = "feign-demo\target\feign-demo-1.0.0.jar";       Port = 8080; Health = "http://localhost:8080/consumerget" }
+    @{ Name = "eureka-server";  Jar = "eureka-server\target\eureka-server-1.0.0.jar";   Port = 8761; Health = "http://localhost:8761/" },
+    @{ Name = "message-client"; Jar = "message-client\target\message-client-1.0.0.jar"; Port = 8081; Health = "http://localhost:8081/message/send" },
+    @{ Name = "user-client";    Jar = "user-client\target\user-client-1.0.0.jar";       Port = 8082; Health = "http://localhost:8082/user/regist"; WaitEureka = "MESSAGE-CLIENT" },
+    @{ Name = "feign-demo";     Jar = "feign-demo\target\feign-demo-1.0.0.jar";         Port = 8080; Health = "http://localhost:8080/consumerget" }
 )
 
 # 1. 缺 jar 就打包
@@ -24,25 +27,48 @@ if ($missing) {
 # 2. 逐个启动并等待端口监听
 Write-Host "[2/2] 启动服务 ..."
 foreach ($app in $apps) {
+    # 需要等某个依赖服务在 Eureka 注册完成后再启动当前服务（消费服务启动时要从注册表拿到生产服务）
+    if ($app.WaitEureka) {
+        $appName = $app.WaitEureka
+        $registered = $false
+        for ($i = 1; $i -le 60; $i++) {
+            try {
+                $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -UseBasicParsing -TimeoutSec 3
+                if ($r.StatusCode -eq 200) { $registered = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 1
+        }
+        if ($registered) { Write-Host ("      " + $appName + " 已在 Eureka 注册，继续启动 " + $app.Name) }
+        else { Write-Host ("      等待 " + $appName + " 注册超时，继续启动 " + $app.Name) }
+    }
+
     $jar = Join-Path $PSScriptRoot $app.Jar
     if (-not (Test-Path $jar)) { Write-Host ("      跳过 " + $app.Name + "（jar 不存在）"); continue }
     $busy = Get-NetTCPConnection -LocalPort $app.Port -State Listen -ErrorAction SilentlyContinue
-    if ($busy) { Write-Host ("      " + $app.Name + " 已在运行（端口 " + $app.Port + "）"); continue }
+    if ($busy) { Write-Host ("      " + $app.Name + " 已在运行（端口 " + $app.Port + "）") }
+    else {
+        $out = Join-Path $logs ($app.Name + ".out.log")
+        $err = Join-Path $logs ($app.Name + ".err.log")
+        $proc = Start-Process -FilePath "java" -ArgumentList "-jar", "`"$jar`"" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        Write-Host ("      " + $app.Name + " PID=" + $proc.Id + "，端口 " + $app.Port)
 
-    $out = Join-Path $logs ($app.Name + ".out.log")
-    $err = Join-Path $logs ($app.Name + ".err.log")
-    $proc = Start-Process -FilePath "java" -ArgumentList "-jar", "`"$jar`"" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    Write-Host ("      " + $app.Name + " PID=" + $proc.Id + "，端口 " + $app.Port)
-
-    $ok = $false
-    for ($i = 1; $i -le 90; $i++) {
-        Start-Sleep -Seconds 1
-        if (Get-NetTCPConnection -LocalPort $app.Port -State Listen -ErrorAction SilentlyContinue) { $ok = $true; break }
+        $ok = $false
+        for ($i = 1; $i -le 90; $i++) {
+            Start-Sleep -Seconds 1
+            if (Get-NetTCPConnection -LocalPort $app.Port -State Listen -ErrorAction SilentlyContinue) { $ok = $true; break }
+        }
+        if ($ok) { Write-Host ("      " + $app.Name + " 已就绪：" + $app.Health) }
+        else { Write-Host ("      " + $app.Name + " 等待超时，请查看 logs\" + $app.Name + ".out.log") }
     }
-    if ($ok) { Write-Host ("      " + $app.Name + " 已就绪：" + $app.Health) }
-    else { Write-Host ("      " + $app.Name + " 等待超时，请查看 logs\" + $app.Name + ".out.log") }
 }
 
 Write-Host ""
 Write-Host "注册中心：http://localhost:8761"
-Write-Host "Feign 演示：http://localhost:8080/consumerget（默认调用组员的生产服务 http://localhost:8081/producerget）"
+Write-Host "生产服务：http://localhost:8081/message/send"
+Write-Host "消费服务（Feign + 熔断降级）：http://localhost:8082/user/regist"
+Write-Host "基础 Feign 演示：http://localhost:8080/consumerget"
+Write-Host ""
+Write-Host "熔断降级演示：先确认 http://localhost:8082/user/regist 正常返回；"
+Write-Host "再停掉生产服务（或访问后关闭 message-client）后连续访问 /user/regist，"
+Write-Host "会看到 Feign 兜底 “Feign降级兜底==========...”，连续失败达到阈值后熔断器打开（OPEN），"
+Write-Host "等待 10 秒后进入 HALF_OPEN 再自动尝试恢复。"

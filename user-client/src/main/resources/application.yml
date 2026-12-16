@@ -1,0 +1,58 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: user-client
+  cloud:
+    openfeign:
+      # 集成 Circuitbreaker：打开此开关，feign 客户端的方法才会被 circuitbreaker 包裹
+      # （注意属性名是 enabled，讲义里写的 enable 少了 d，Spring 不会识别）
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+    # 演示用：注册表拉取间隔调小，消费服务能尽快看到生产服务的上下线
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.cloud.client.ip-address}:${server.port}
+    # 演示用：心跳、租约调短，停掉生产服务后注册中心约 10 秒就把它剔除
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 10
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5            # 统计失败率前的最小请求数
+        failure-rate-threshold: 50            # 失败率的阈值
+        slow-call-duration-threshold: 2s      # 慢调用的时间界限
+        slow-call-rate-threshold: 50          # 慢调用比例阈值
+        wait-duration-in-open-state: 10s      # open 进入多久后进入 half_open
+        permitted-number-of-calls-in-half-open-state: 3   # half_open 允许的试探请求数
+        record-exceptions:
+          - feign.FeignException
+          - java.lang.Exception
+        ignore-exceptions:
+          - java.lang.IllegalArgumentException
+    instances:
+      messageClient:
+        base-config: default
+        failure-rate-threshold: 60
+
+# 打印熔断器状态变化日志（CLOSED → OPEN → HALF_OPEN），方便演示观察
+logging:
+  level:
+    io.github.resilience4j: info
+    org.springframework.cloud.openfeign: info
