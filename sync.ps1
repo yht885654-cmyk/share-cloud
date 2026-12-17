@@ -15,10 +15,13 @@ function Write-Log([string]$msg) {
     Add-Content -Path $Log -Value $line -Encoding UTF8
 }
 
-# 防止两次同步叠在一起
+# 防止两次同步叠在一起；如果锁还在但对应进程已经不在（例如网络卡住被任务超时终止），清掉它继续跑
 if (Test-Path $Lock) {
-    $age = (Get-Date) - (Get-Item $Lock).LastWriteTime
-    if ($age.TotalMinutes -lt 4) { exit 0 }
+    $lockPid = 0
+    try { $lockPid = [int]((Get-Content $Lock -ErrorAction Stop | Select-Object -First 1).Trim()) } catch { $lockPid = 0 }
+    $alive = $false
+    if ($lockPid -gt 0) { $alive = [bool](Get-Process -Id $lockPid -ErrorAction SilentlyContinue) }
+    if ($alive) { exit 0 }
     Remove-Item $Lock -Force -ErrorAction SilentlyContinue
 }
 "$PID" | Set-Content -Path $Lock -Encoding UTF8
@@ -35,6 +38,8 @@ if ($proxy -match '127\.0\.0\.1:7890') {
         $gitNet = @('-c', 'http.proxy=', '-c', 'https.proxy=')
     }
 }
+# 网络慢/被重置时 git 不要一直挂着：15 秒没有数据就失败返回（否则任务超过 3 分钟会被结束、留下锁文件）
+$gitNet += @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=15')
 
 try {
     Set-Location $Repo
