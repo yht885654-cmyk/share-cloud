@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: message-client
+  cloud:
+    inetutils:
+      # 只选 WLAN 网段（10.249.x），避免注册成 VMnet 等虚拟网卡 IP（别的机器连不上）
+      preferred-networks:
+        - 10.249.
 
 eureka:
   client:

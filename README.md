@@ -124,15 +124,57 @@ public class ConsumerController {
 生产服务注册到 Eureka 后，Feign 接口去掉 `url`，只保留服务名，由注册中心解析 IP + 端口：
 
 ```java
-@FeignClient(name = "message-client", fallbackFactory = MessageClientFallbackFactory.class)
+@FeignClient(name = "${teammate.producer.name:message-client}", fallbackFactory = MessageClientFallbackFactory.class)
 public interface FeignMessageController {
 
-    @GetMapping("/message/send")   // 被调方的方法
+    @GetMapping("${teammate.producer.path:/message/send}")   // 被调方的方法
     String send();
 }
 ```
 
-`@EnableFeignClients(basePackages = "com.yht.user.feign")` 扫描该接口。
+`@EnableFeignClients(basePackages = "com.yht.user.feign")` 扫描该接口。服务名和路径都从 `user-client` 的 `application.yml` 里读，默认是 `message-client` + `/message/send`。
+
+### 4.3 换成组员的生产端（仍然走注册中心）
+
+`user-client` 的 Feign 接口**没有写 `url`**，只按服务名从 Eureka 查实例，所以只要组员的生产端注册到同一个 Eureka，消费端就能发现并调用它，不需要直连。
+
+1）`user-client/src/main/resources/application.yml`：
+
+```yaml
+# 消费端要调用的生产端（从注册中心按服务名查找，不写 url）
+# 要改调组员的生产端：把 name 改成组员在 Eureka 注册的服务名，path 改成组员的接口路径，重启 user-client 即可
+teammate:
+  producer:
+    name: message-client      # 组员生产端的 spring.application.name（注册中心里显示的大写名）
+    path: /message/send       # 组员的接口路径
+```
+
+2）组员的生产端要注册到**同一个注册中心**（本机为例，把 IP 换成实际运行 Eureka 的机器 IP）：
+
+```yaml
+eureka:
+  client:
+    service-url:
+      defaultZone: http://10.249.138.212:8761/eureka/
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.cloud.client.ip-address}:${server.port}
+```
+
+本工程已经做的准备（避免组员连不上）：
+
+- `eureka-server` 监听所有网卡（`:: 8761`），本机 WLAN IP `10.249.138.212` 访问 `http://10.249.138.212:8761/` 返回 200；
+- 已在本机防火墙添加入站规则：8761 / 8080 / 8081 / 8082；
+- `message-client`、`user-client` 的 yml 加了 `spring.cloud.inetutils.preferred-networks: 10.249.`，只按 WLAN 网段注册，不会注册成 VMnet 虚拟网卡 IP（否则别的机器访问不到）；
+- 消费端的 `user-client` 也在同一个 Eureka（`defaultZone: http://localhost:8761/eureka/` 即本机）。
+
+3）验证：
+
+- 看注册中心 <http://localhost:8761/>：`MESSAGE-CLIENT` 下除了本机实例，还会出现组员机器的实例（例如 `10.249.138.xx:8081`）；
+- 访问 <http://localhost:8082/user/regist>：由 `@LoadBalanced` 轮询调用这些实例。
+- 只调组员那台：先把本机 `message-client` 停掉（任务管理器结束对应 java，或 `stop-all` 后只起 eureka-server + user-client），再访问 `/user/regist`。
+- 如果组员的生产端服务名和接口路径跟默认不一样，只改上面 `teammate.producer.name` / `path` 两行（不用改代码、不用 url）；如果他们的接口返回的是 JSON，把 `FeignMessageController.send()` 的返回类型按实际改即可。
+- 如果组员的生产端服务名同样是 `message-client`、接口同样是 `GET /message/send`，那 `user-client` 什么都不用改——组员的实例注册上来，消费端会自动把它和本机实例一起轮询。
 
 ## 五、熔断降级（Resilience4j，1215 课 8.x）
 

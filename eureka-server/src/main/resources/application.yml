@@ -6,8 +6,6 @@ spring:
     name: eureka-server
 
 eureka:
-  instance:
-    hostname: localhost
   client:
     # 单机注册中心：不向自己注册，也不从别的节点拉取注册表
     register-with-eureka: false
@@ -17,3 +15,9 @@ eureka:
   server:
     enable-self-preservation: false
     eviction-interval-timer-in-ms: 5000
+  instance:
+    prefer-ip-address: true
+
+    hostname: ${spring.cloud.client.ip-address}
+
+    instance-id: http://${spring.cloud.client.ip-address}:${server.port}

@@ -5,6 +5,10 @@ spring:
   application:
     name: user-client
   cloud:
+    inetutils:
+      # 只选 WLAN 网段（10.249.x），避免注册成 VMnet 等虚拟网卡 IP（别的机器连不上）
+      preferred-networks:
+        - 10.249.
     openfeign:
       # 集成 Circuitbreaker：打开此开关，feign 客户端的方法才会被 circuitbreaker 包裹
       # （注意属性名是 enabled，讲义里写的 enable 少了 d，Spring 不会识别）
@@ -15,6 +19,13 @@ spring:
           default:
             connect-timeout: 2000
             read-timeout: 5000
+
+# 消费端要调用的生产端（从注册中心按服务名查找，不写 url）
+# 要改调组员的生产端：把 name 改成组员在 Eureka 注册的服务名，path 改成组员的接口路径，重启 user-client 即可
+teammate:
+  producer:
+    name: message-client
+    path: /message/send
 
 eureka:
   client:
