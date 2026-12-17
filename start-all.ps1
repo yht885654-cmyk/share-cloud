@@ -9,6 +9,10 @@ Set-Location $PSScriptRoot
 $logs = Join-Path $PSScriptRoot "logs"
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 
+# Eureka console / API login (same as eureka-server application.yml spring.security.user)
+$eurekaAuth = "Basic " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("admin:123456"))
+$eurekaHeaders = @{ Authorization = $eurekaAuth }
+
 $apps = @(
     @{ Name = "eureka-server";  Jar = "eureka-server\target\eureka-server-1.0.0.jar";   Port = 8761; Health = "http://localhost:8761/" },
     @{ Name = "message-client"; Jar = "message-client\target\message-client-1.0.0.jar"; Port = 8081; Health = "http://localhost:8081/message/send" },
@@ -33,7 +37,7 @@ foreach ($app in $apps) {
         $registered = $false
         for ($i = 1; $i -le 60; $i++) {
             try {
-                $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -UseBasicParsing -TimeoutSec 3
+                $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -Headers $eurekaHeaders -UseBasicParsing -TimeoutSec 3
                 if ($r.StatusCode -eq 200) { $registered = $true; break }
             } catch { }
             Start-Sleep -Seconds 1
@@ -63,7 +67,7 @@ foreach ($app in $apps) {
 }
 
 Write-Host ""
-Write-Host "注册中心：http://localhost:8761"
+Write-Host "注册中心：http://localhost:8761  （Eureka 控制台登录账号 admin / 123456）"
 Write-Host "生产服务：http://localhost:8081/message/send"
 Write-Host "消费服务（Feign + 熔断降级）：http://localhost:8082/user/regist"
 Write-Host "基础 Feign 演示：http://localhost:8080/consumerget"

@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: eureka-server
+  # HTTP Basic login for the Eureka console and /eureka/** endpoints (1217: registry configured by the group leader)
+  security:
+    user:
+      name: admin
+      password: "123456"
 
 eureka:
   client:
