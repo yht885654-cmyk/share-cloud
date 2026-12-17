@@ -9,7 +9,7 @@
 | eureka-server | 8761 | 注册中心，提供服务的注册与发现 |
 | message-client | 8081 | 生产服务（消息服务）：Eureka 客户端，提供 `/message/send` 接口 |
 | user-client | 8082 | 消费服务（用户服务）：Eureka 客户端 + OpenFeign 调用生产服务 + Resilience4j 熔断降级 |
-| feign-demo | 8080 | 1214 课 7.1 基础 Feign 演示：用 `url` 直连生产服务，不经注册中心 |
+| feign-demo | 8080 | 1214 课 7.2 结合 Eureka 的 Feign 演示：Eureka 客户端，按服务名 `message-client` 调用生产服务 |
 
 技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、JDK 17、Maven 父子工程。
 
@@ -20,7 +20,7 @@
 | 1. 使用 Git 进行项目协作 | 本仓库（分支、提交记录、PR 流程见第七节） |
 | 2. 组长：工程搭建 + 创建注册中心 | 父 `pom.xml` + `eureka-server`（8761） |
 | 3. 组员：完成一个生产 / 一个消费 | `message-client`（生产，8081）+ `user-client`（消费，8082） |
-| 4. 使用 Feign 实现服务调用 | `user-client` 的 `FeignMessageController`（按服务名调用）；`feign-demo`（url 直连的基础用法） |
+| 4. 使用 Feign 实现服务调用 | `user-client` 的 `FeignMessageController`（按服务名调用 + 熔断降级）；`feign-demo`（Eureka + Feign 基础演示，按服务名调用） |
 | 5. 熔断降级（1215 课） | `user-client` 的 Resilience4j 配置 + `@CircuitBreaker` + `MessageClientFallbackFactory` |
 
 ## 一、工程搭建
@@ -87,14 +87,14 @@ Eureka 客户端，应用名 `user-client`。调用链：`UserController → Use
 
 ## 四、Feign 服务调用（第 4 项）
 
-### 4.1 基础用法：url 直连（feign-demo，8080，1214 课 7.1）
+### 4.1 结合 Eureka 的 Feign 演示（feign-demo，8080，1214 课 7.2）
 
-依赖 `spring-cloud-starter-openfeign` + `spring-cloud-starter-web`；启动类加 `@EnableFeignClients(basePackages = "com.yht.feign")`。
+依赖 `spring-cloud-starter-openfeign` + `spring-cloud-starter-netflix-eureka-client` + `spring-cloud-starter-web`；
+启动类加 `@EnableDiscoveryClient`（注册到 Eureka、拉取注册表）和 `@EnableFeignClients(basePackages = "com.yht.feign")`。
 
 ```java
-// name 是请求接口服务的唯一标识，必须加上，但只有配置 eureka 的时候，这个属性才生效
-// url 是请求的接口服务 IP + 端口，如果配置了 eureka，则该属性可以不配
-@FeignClient(name = "producer", url = "http://localhost:8081")
+// name 是生产服务在 Eureka 注册的服务名；不写 url，由注册中心解析 IP + 端口
+@FeignClient(name = "message-client")
 public interface FeignProducerClient {
 
     // 抽象方法：要求与请求接口服务中的方法同名 / 同参 / 同返回值
@@ -119,7 +119,11 @@ public class ConsumerController {
 
 访问 <http://localhost:8080/consumerget> 返回 `producer controller!!!`（截图 `docs/screenshots/feign-consumerget.png`）。
 
-### 4.2 结合 Eureka：按服务名调用（user-client，8082，1214 课 7.2 / 1215 课）
+> 说明：1214 课 7.1「基本应用」是 `@FeignClient(name = "producer", url = "http://localhost:8081")` 的 url 直连写法（不配注册中心），
+> 本模块一开始按 7.1 直连实现；后来接入 Eureka，改成只写服务名、由注册中心解析（7.2「springboot + eureka + feign」）。
+> feign-demo 在 Eureka 里注册的服务名是 `consumer-feign`，启动前需要先起 eureka-server 和 message-client。
+
+### 4.2 生产/消费服务之间的调用：按服务名 + 熔断降级（user-client，8082，1215 课）
 
 生产服务注册到 Eureka 后，Feign 接口去掉 `url`，只保留服务名，由注册中心解析 IP + 端口：
 
@@ -324,8 +328,8 @@ java -jar user-client/target/user-client-1.0.0.jar
 java -jar feign-demo/target/feign-demo-1.0.0.jar
 ```
 
-注意：先起 eureka-server，再起 message-client，最后起 user-client；user-client 启动时会从 Eureka 拉注册表，
-生产服务还没注册时直接调用会走降级兜底。
+注意：先起 eureka-server，再起 message-client，最后起 user-client / feign-demo；后两者都从 Eureka 按服务名找 message-client，
+生产服务还没注册时直接调用会走降级兜底（feign-demo 直接报错 500）。
 
 ## 七、协作流程（GitHub）
 
@@ -371,7 +375,7 @@ share-cloud/
 │       ├── service/UserService.java、service/impl/UserServiceImpl.java（@CircuitBreaker）
 │       ├── feign/FeignMessageController.java      @FeignClient(name = "message-client", fallbackFactory = …)
 │       └── component/MessageClientFallbackFactory.java
-├── feign-demo/                 1214 课 7.1 基础 Feign 演示（8080，url 直连）
+├── feign-demo/                 1214 课 7.2 结合 Eureka 的 Feign 演示（8080，按服务名 message-client 调用）
 ├── docs/                       说明文档与运行截图（eureka-8761、feign-consumerget、user-regist-ok/fallback/open）
 ├── start-all.bat / stop-all.bat（+ .ps1）
 ├── sync.bat / sync.ps1 / sync-hidden.vbs   三方自动同步

@@ -5,9 +5,26 @@ spring:
   application:
     name: consumer-feign
   cloud:
+    inetutils:
+      # 只选 WLAN 网段（10.249.x），避免注册成 VMnet 等虚拟网卡 IP（别的机器连不上）
+      preferred-networks:
+        - 10.249.
     openfeign:
       client:
         config:
           default:
             connect-timeout: 5000
             read-timeout: 10000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+    # 演示用：注册表拉取间隔调小，生产服务上下线能尽快反映出来
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.cloud.client.ip-address}:${server.port}
+    # 演示用：心跳、租约调短（退出后注册中心约 10 秒剔除）
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 10

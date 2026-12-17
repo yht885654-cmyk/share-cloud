@@ -23,16 +23,16 @@ if (Test-Path $Lock) {
 }
 "$PID" | Set-Content -Path $Lock -Encoding UTF8
 
-# 0) 代理没开时直接跳过本轮，避免每 5 分钟重复写失败日志
+# 0) 网络方式：全局 git 配了本机代理、但代理没开时，本轮改用直连（git 命令临时不写代理参数），
+#    这样即使代理软件没启动，本地改动也能照常同步到 GitHub
 $proxy = (git config --global --get http.proxy) 2>$null
+$gitNet = @()
 if ($proxy -match '127\.0\.0\.1:7890') {
     $tcp = New-Object System.Net.Sockets.TcpClient
     try { $ok = $tcp.ConnectAsync('127.0.0.1', 7890).Wait(600) } catch { $ok = $false }
     $tcp.Close()
     if (-not $ok) {
-        Write-Log "[skip] 代理 127.0.0.1:7890 未启动，本轮跳过"
-        Remove-Item $Lock -Force -ErrorAction SilentlyContinue
-        exit 0
+        $gitNet = @('-c', 'http.proxy=', '-c', 'https.proxy=')
     }
 }
 
@@ -40,8 +40,8 @@ try {
     Set-Location $Repo
 
     # 1) 先拉远端（远端没有新东西时会很快返回）
-    git fetch origin main 2>&1 | Out-Null
-    $pullOut = git pull --rebase --autostash origin main 2>&1
+    & git @gitNet fetch origin main 2>&1 | Out-Null
+    $pullOut = & git @gitNet pull --rebase --autostash origin main 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Log "[pull] 失败（可能离线）：$($pullOut -join ' ')"
     }
@@ -58,7 +58,7 @@ try {
     # 3) 本地比远端多提交就推送
     $ahead = git rev-list --count origin/main..HEAD
     if ([int]$ahead -gt 0) {
-        $pushOut = git push origin main 2>&1
+        $pushOut = & git @gitNet push origin main 2>&1
         if ($LASTEXITCODE -eq 0) { Write-Log "[push] 已推送 $ahead 个提交" }
         else { Write-Log "[push] 失败（可能离线）：$($pushOut -join ' ')" }
     }

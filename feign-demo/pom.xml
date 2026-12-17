@@ -12,12 +12,16 @@
 
     <artifactId>feign-demo</artifactId>
     <name>feign-demo</name>
-    <description>OpenFeign 服务调用演示（不依赖注册中心，直连生产服务地址）</description>
+    <description>OpenFeign 服务调用演示（Eureka 客户端 + 按服务名调用生产服务，对应 1214 课 7.2）</description>
 
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
