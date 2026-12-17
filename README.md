@@ -387,6 +387,38 @@ share-cloud/
 
 - 本地 `E:\deepseek\share-cloud` 是唯一工作目录；`C:\Users\asus\.copilot\repos\share-cloud` 是指向它的目录联接（Junction），在 Copilot 应用里改文件 = 改这里。
 - 计划任务 `share-cloud-sync` 每 5 分钟执行一次，动作是 `wscript.exe sync-hidden.vbs`（隐藏运行，不弹窗）→ `sync.bat` → `sync.ps1`：先 `git pull --rebase --autostash`，有改动就提交，再 `git push`。
-- 代理（127.0.0.1:7890）没开时脚本自动跳过本轮，不报错、不刷日志；代理恢复后下一轮自动补同步。
+- 代理（127.0.0.1:7890）没开时脚本自动改用直连；GitHub 不通时约 15 秒超时失败并记一条日志，下一轮（或网络恢复后）自动补同步。
 - 手动同步：双击 `sync.bat`，或 `schtasks /Run /TN share-cloud-sync`；查看日志 `logs\sync.log`。
 - 详细说明见 `docs\同步说明.md`。
+
+## 十、Actuator 健康检查与监控端点
+
+四个模块都引入了 `spring-boot-starter-actuator`，在 `application.yml` 里按模块暴露需要的端点（`health,info,metrics`，消费服务多一个 `circuitbreakers`），并在 `info.app` 下写了模块名、端口、说明，所以 `/actuator/info` 不再是 `{}`：
+
+| 模块 | 端口 | 可用端点（基地址 `http://localhost:<端口>`） |
+| --- | --- | --- |
+| eureka-server | 8761 | `/actuator/health`、`/actuator/info` |
+| message-client | 8081 | `/actuator/health`、`/actuator/info`、`/actuator/metrics` |
+| user-client | 8082 | `/actuator/health`、`/actuator/info`、`/actuator/metrics`、**`/actuator/circuitbreakers`** |
+| feign-demo | 8080 | `/actuator/health`、`/actuator/info`、`/actuator/metrics` |
+
+示例（实测 200）：
+
+```
+GET http://localhost:8082/actuator/info
+{"app":{"name":"user-client","port":8082,"description":"Consumer service (OpenFeign + Resilience4j circuit breaker)"}}
+
+GET http://localhost:8082/actuator/health
+{"status":"UP", ...}
+
+GET http://localhost:8082/actuator/circuitbreakers
+{"circuitBreakers":{"FeignMessageControllersend":{"state":"CLOSED",...},"messageClient":{"state":"CLOSED",...}}}
+```
+
+说明：
+
+- 之前访问 `/actuator/info` 返回 404（Whitelabel Error Page），是因为工程里还没有引 actuator 依赖，这几个端点根本不存在；加上依赖并暴露后即可访问。
+- 为什么 `/actuator/info` 默认可能是空对象 `{}`：Spring Boot 3 里 `info.*` 需要 `management.info.env.enabled: true` 才会出现在端点里，本工程已经打开并配置了下表内容。
+- 消费服务（8082）额外打开了 `management.health.circuitbreakers.enabled: true`，所以 `/actuator/health` 里会带 `circuitBreakers` 组件，`/actuator/circuitbreakers` 还能看到两个熔断器 `FeignMessageControllersend`（Feign 层）和 `messageClient`（service 层）各自的状态/失败率/调用次数——演示熔断时可以让同学顺手刷新这个端点，直观看到 `CLOSED → OPEN → HALF_OPEN`。
+- 引入 actuator 后，Eureka 控制台里每个实例的 `statusPageUrl` 会指向 `/actuator/info`，`healthCheckUrl` 指向 `/actuator/health`，Eureka 页面上的实例链接点进去不再是 404。
+- 新加的依赖需要 Maven 重新拉取：执行 `mvn clean package -DskipTests`（或 IDEA 里点 Maven 的 Reload + Rebuild）后重启四个服务；不要不重新编译就直接 Run。
