@@ -22,6 +22,7 @@
 | 3. 组员：完成一个生产 / 一个消费 | `message-client`（生产，8081）+ `user-client`（消费，8082） |
 | 4. 使用 Feign 实现服务调用 | `user-client` 的 `FeignMessageController`（按服务名调用 + 熔断降级）；`feign-demo`（Eureka + Feign 基础演示，按服务名调用） |
 | 5. 熔断降级（1215 课） | `user-client` 的 Resilience4j 配置 + `@CircuitBreaker` + `MessageClientFallbackFactory` |
+| 6. 1217 config 配置中心（组长部分） | `eureka-server` 加 Spring Security（admin / 123456，8761）；三个客户端 `defaultZone` 带账号；组员 A/B 的 config-server 接入模板与联调步骤见 [docs/1217-组长交付-eureka-server接入说明.md](docs/1217-组长交付-eureka-server接入说明.md) |
 
 ## 一、工程搭建
 
@@ -37,6 +38,16 @@
 ```yaml
 server:
   port: 8761
+
+spring:
+  application:
+    name: eureka-server
+  # HTTP Basic login for the Eureka console and /eureka/** endpoints
+  security:
+    user:
+      name: admin
+      password: "123456"
+
 eureka:
   client:
     # 单机注册中心：不向自己注册、不从其他节点拉取注册表
@@ -49,10 +60,15 @@ eureka:
     eviction-interval-timer-in-ms: 5000   # 演示用：剔除下线实例的间隔调短
 ```
 
-启动后访问 <http://localhost:8761/>，“Instances currently registered with Eureka” 列表里能看到
-`MESSAGE-CLIENT`、`USER-CLIENT` 两个服务为 `UP`。两个客户端都把 `eureka.client.service-url.defaultZone` 指向
-`http://localhost:8761/eureka/` 完成注册，并把 `lease-renewal-interval-in-seconds` 调成 5 秒、
+1217 作业起，注册中心加了 **HTTP Basic 登录**（`eureka-server/src/main/java/com/yht/eureka/config/EurekaSecurityConfig.java`）：
+`/eureka/**` 关 CSRF，其余请求（控制台、`/actuator/**`）都要认证，账号 **admin / 123456**。
+三个客户端模块的 `defaultZone` 相应改成 `http://admin:123456@localhost:8761/eureka/`。
+
+启动后浏览器访问 <http://localhost:8761/>，输入 **admin / 123456** 登录，“Instances currently registered with Eureka” 列表里能看到
+`MESSAGE-CLIENT`、`USER-CLIENT`、`CONSUMER-FEIGN` 服务为 `UP`。客户端都把 `eureka.client.service-url.defaultZone` 指向
+`http://admin:123456@localhost:8761/eureka/` 完成注册，并把 `lease-renewal-interval-in-seconds` 调成 5 秒、
 `lease-expiration-duration-in-seconds` 调成 10 秒（演示用，停掉生产服务后注册中心约 10 秒就会把它剔除）。
+用 curl 访问 Eureka 的 API 时同样要带账号：`curl -u admin:123456 http://localhost:8761/eureka/apps`。
 
 ## 三、生产服务与消费服务（第 3 项）
 
@@ -159,7 +175,7 @@ teammate:
 eureka:
   client:
     service-url:
-      defaultZone: http://10.249.138.212:8761/eureka/
+      defaultZone: http://admin:123456@10.249.138.212:8761/eureka/   # 组长的注册中心（带登录账号）
   instance:
     prefer-ip-address: true
     instance-id: ${spring.cloud.client.ip-address}:${server.port}
@@ -167,14 +183,14 @@ eureka:
 
 本工程已经做的准备（避免组员连不上）：
 
-- `eureka-server` 监听所有网卡（`:: 8761`），本机 WLAN IP `10.249.138.212` 访问 `http://10.249.138.212:8761/` 返回 200；
+- `eureka-server` 监听所有网卡（`:: 8761`），登录账号 admin / 123456；
 - 已在本机防火墙添加入站规则：8761 / 8080 / 8081 / 8082；
 - `message-client`、`user-client` 的 yml 加了 `spring.cloud.inetutils.preferred-networks: 10.249.`，只按 WLAN 网段注册，不会注册成 VMnet 虚拟网卡 IP（否则别的机器访问不到）；
-- 消费端的 `user-client` 也在同一个 Eureka（`defaultZone: http://localhost:8761/eureka/` 即本机）。
+- 消费端的 `user-client` 也在同一个 Eureka（`defaultZone: http://admin:123456@localhost:8761/eureka/` 即本机）。
 
 3）验证：
 
-- 看注册中心 <http://localhost:8761/>：`MESSAGE-CLIENT` 下除了本机实例，还会出现组员机器的实例（例如 `10.249.138.xx:8081`）；
+- 看注册中心 <http://localhost:8761/>（登录 admin / 123456）：`MESSAGE-CLIENT` 下除了本机实例，还会出现组员机器的实例（例如 `10.249.138.xx:8081`）；
 - 访问 <http://localhost:8082/user/regist>：由 `@LoadBalanced` 轮询调用这些实例。
 - 只调组员那台：先把本机 `message-client` 停掉（任务管理器结束对应 java，或 `stop-all` 后只起 eureka-server + user-client），再访问 `/user/regist`。
 - 如果组员的生产端服务名和接口路径跟默认不一样，只改上面 `teammate.producer.name` / `path` 两行（不用改代码、不用 url）；如果他们的接口返回的是 JSON，把 `FeignMessageController.send()` 的返回类型按实际改即可。
@@ -301,7 +317,7 @@ public class MessageClientFallbackFactory implements FallbackFactory<FeignMessag
 ### 5.4 演示步骤
 
 1. 双击 `start-all.bat`，等 1–2 分钟，四个端口就绪（8761 / 8081 / 8082 / 8080）；
-2. 浏览器打开 <http://localhost:8761/>，看到 `MESSAGE-CLIENT`、`USER-CLIENT` 均为 UP；
+2. 浏览器打开 <http://localhost:8761/>，弹出登录框时输入 **admin / 123456**，看到 `MESSAGE-CLIENT`、`USER-CLIENT`、`CONSUMER-FEIGN` 均为 UP；
 3. 打开 <http://localhost:8082/user/regist>，看到 `…send a message successfully !!!!`；
 4. 结束 message-client（任务管理器结束对应 java，或命令行 `taskkill`），反复刷新 `/user/regist`：
    到 `Feign降级兜底…TimeLimiter…` 和 `…CircuitBreaker … is OPEN…` 截图；
@@ -422,3 +438,19 @@ GET http://localhost:8082/actuator/circuitbreakers
 - 消费服务（8082）额外打开了 `management.health.circuitbreakers.enabled: true`，所以 `/actuator/health` 里会带 `circuitBreakers` 组件，`/actuator/circuitbreakers` 还能看到两个熔断器 `FeignMessageControllersend`（Feign 层）和 `messageClient`（service 层）各自的状态/失败率/调用次数——演示熔断时可以让同学顺手刷新这个端点，直观看到 `CLOSED → OPEN → HALF_OPEN`。
 - 引入 actuator 后，Eureka 控制台里每个实例的 `statusPageUrl` 会指向 `/actuator/info`，`healthCheckUrl` 指向 `/actuator/health`，Eureka 页面上的实例链接点进去不再是 404。
 - 新加的依赖需要 Maven 重新拉取：执行 `mvn clean package -DskipTests`（或 IDEA 里点 Maven 的 Reload + Rebuild）后重启四个服务；不要不重新编译就直接 Run。
+- 1217 起 `eureka-server` 加了 HTTP Basic 登录，所以它的 `/actuator/health`、`/actuator/info` 也要带账号：`curl -u admin:123456 http://localhost:8761/actuator/health`（不带账号是 401）；其它三个模块的 actuator 端点不受影响。
+
+## 十一、1217 作业：组长部分（eureka-server）与组员接入
+
+本次作业「在上次作业基础上添加 config 配置」的分工是：成员 A 做本地配置 config-server（native）、成员 B 做远程配置 config-server（git），**eureka-server 仍由组长配置**，其它组员作为配置客户端连接。
+
+**本仓库这次只做组长部分**（A/B 的 config-server 不在本仓库）：
+
+1. `eureka-server` 加 `spring-boot-starter-security` + `EurekaSecurityConfig`（`/eureka/**` 关 CSRF，其余请求 HTTP Basic），账号 **admin / 123456**；
+2. `message-client`、`user-client`、`feign-demo` 的 `defaultZone` 改为 `http://admin:123456@localhost:8761/eureka/`；
+3. `start-all.ps1` 等 `MESSAGE-CLIENT` 注册时带 Basic 认证头。
+
+实测（本机 jar 跑）：未登录 `8761/`、`8761/eureka/apps`、`8761/actuator/health` 都是 401；带 `admin:123456` 都是 200；注册表里 `MESSAGE-CLIENT`、`USER-CLIENT`、`CONSUMER-FEIGN` 全部 UP；三个业务接口照常 200。
+
+组员怎么接（config-server 注册到组长 eureka、客户端用服务名发现 config-server、本地/远程两版 yaml 模板、联调步骤），见
+**[docs/1217-组长交付-eureka-server接入说明.md](docs/1217-组长交付-eureka-server接入说明.md)**。
