@@ -350,6 +350,7 @@ java -jar feign-demo/target/feign-demo-1.0.0.jar
 | `Support for password authentication was removed` | 用密码做 HTTPS 凭据 | 改用 GitHub Desktop 登录或 PAT |
 | `Updates were rejected ... fetch first` / `non-fast-forward` | 远端 main 已有新提交（历史被改写过） | 先 `git pull --rebase origin main`，或从最新 main 重新切分支 |
 | `failed to connect` / timeout | 访问不了 GitHub | 大学生网络可挂代理：`git config --global http.proxy http://127.0.0.1:7890` |
+| 启动报 `MalformedInputException: Input length = 1`（解析 application.yml 时） | IDEA 工程编码是 GBK，构建时按 GBK 把 `application.yml` 的 UTF-8 中文注释复制进 `target/classes`，Spring 用 UTF-8 读就报错 | 各模块 `application.yml` 注释已改为纯 ASCII；同时把 IDEA 的 File → Settings → Editor → File Encodings → Project Encoding 设为 UTF-8，再 Build → Rebuild Project |
 
 分支约定：
 

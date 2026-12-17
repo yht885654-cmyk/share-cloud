@@ -7,7 +7,7 @@ spring:
 
 eureka:
   client:
-    # 单机注册中心：不向自己注册，也不从别的节点拉取注册表
+    # Standalone registry: do not register with itself, do not fetch registry from peers
     register-with-eureka: false
     fetch-registry: false
     service-url:
