@@ -21,3 +21,22 @@ eureka:
     hostname: ${spring.cloud.client.ip-address}
 
     instance-id: http://${spring.cloud.client.ip-address}:${server.port}
+
+# Spring Boot Actuator: /actuator/health, /actuator/info
+management:
+  info:
+    env:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+info:
+  app:
+    name: eureka-server
+    port: 8761
+    description: Eureka registry

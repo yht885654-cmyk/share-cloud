@@ -68,3 +68,26 @@ logging:
   level:
     io.github.resilience4j: info
     org.springframework.cloud.openfeign: info
+
+# Spring Boot Actuator: /actuator/health, /actuator/info, /actuator/metrics,
+# /actuator/circuitbreakers (state of each Resilience4j circuit breaker)
+management:
+  info:
+    env:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+
+info:
+  app:
+    name: user-client
+    port: 8082
+    description: Consumer service (OpenFeign + Resilience4j circuit breaker)
