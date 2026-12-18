@@ -1,18 +1,19 @@
-# Spring Cloud 小组协作工程（Eureka + OpenFeign + Resilience4j + Config 配置中心）
+# Spring Cloud 小组协作工程（Eureka + OpenFeign + Resilience4j + Config 配置中心 + Spring Cloud Bus）
 
 一个 Maven 父子工程，演示用 GitHub 进行小组协作开发：用 Eureka 搭建服务注册中心，生产服务注册、消费服务发现并通过 OpenFeign 远程调用，
-再在消费服务上用 Resilience4j 做熔断、降级；1217 课又加上了配置中心（本地 native / 远程 git 两种配置来源）。
+再在消费服务上用 Resilience4j 做熔断、降级；1217 课加上了配置中心（本地 native / 远程 git 两种配置来源）；1218 课又给配置客户端加上动态刷新（`@RefreshScope` + `/actuator/refresh`）与 Spring Cloud Bus 广播刷新（RabbitMQ，`POST :8001/actuator/busrefresh`）。
 
 | 模块 | 端口 | 说明 |
 |---|---|---|
 | share-cloud-parent（父 pom） | — | 统一 Spring Boot / Spring Cloud 版本、统一 JDK 与插件配置，聚合子模块 |
 | eureka-server | 8761 | 注册中心，提供服务的注册与发现 |
-| message-client | 8081 | 生产服务（消息服务）：Eureka 客户端，提供 `/message/send` 接口 |
-| user-client | 8082 | 消费服务（用户服务）：Eureka 客户端 + OpenFeign 调用生产服务 + Resilience4j 熔断降级 |
+| message-client | 8081 | 生产服务（消息服务）：Eureka 客户端，提供 `/message/send` 接口；1218 起也是配置客户端（`/message/testconfig`、`@RefreshScope`、Bus 订阅） |
+| user-client | 8082 | 消费服务（用户服务）：Eureka 客户端 + OpenFeign 调用生产服务 + Resilience4j 熔断降级；1218 起是配置客户端（`/user/testconfig`、`@RefreshScope`、Bus 订阅） |
 | feign-demo | 8080 | 1214 课 7.2 结合 Eureka 的 Feign 演示：Eureka 客户端，按服务名 `message-client` 调用生产服务 |
 | config-server | 8001 | 1217 配置中心服务端：`native` 读本地 `classpath:/properties/`，`git` 读远程仓库 `share-cloud-config`；同时注册到 Eureka |
+| RabbitMQ（本机便携版，不在 Maven 工程里） | 5672（AMQP）/ 15672（管理台） | 1218 课 Spring Cloud Bus 的消息总线，账号 guest / guest；`start-all.ps1` 会在 5672 没监听时自动拉起 `E:\RabbitMQ\start-rabbitmq.bat` |
 
-技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、Spring Cloud Config、JDK 17、Maven 父子工程。
+技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、Spring Cloud Config、Spring Cloud Bus（AMQP / RabbitMQ 4.4）、Spring Boot Actuator、JDK 17、Maven 父子工程。
 
 与作业要求的对应关系：
 
@@ -25,6 +26,7 @@
 | 5. 熔断降级（1215 课） | `user-client` 的 Resilience4j 配置 + `@CircuitBreaker` + `MessageClientFallbackFactory` |
 | 6. 1217 config 配置中心（组长部分） | `eureka-server` 加 Spring Security（admin / 123456，8761）；三个客户端 `defaultZone` 带账号；组员 A/B 的 config-server 接入模板与联调步骤见 [docs/1217-组长交付-eureka-server接入说明.md](docs/1217-组长交付-eureka-server接入说明.md) |
 | 7. 1217 config 配置中心（本地 + 远程两版） | `config-server`（8001，native 本地 / git 远程两套 profile）；`user-client` 作为配置客户端（`spring.config.import` + Eureka 发现 config-server），`/user/testconfig` 返回配置文件里的 `student.name`；详见第十二节 |
+| 8. 1218 动态刷新 + Spring Cloud Bus | `user-client`、`message-client` 都成为配置客户端（`@RefreshScope` + `spring-boot-starter-actuator`，暴露 `/actuator/refresh`）；Spring Cloud Bus（`spring-cloud-starter-bus-amqp`，RabbitMQ 5672）挂在 `config-server` 上，`POST :8001/actuator/busrefresh` 一次广播即可刷新全部客户端；详见第十三节 |
 
 ## 一、工程搭建
 
@@ -478,6 +480,8 @@ GET http://localhost:8082/actuator/circuitbreakers
 - `spring.profiles.active=native`（默认）：从**本地** `classpath:/properties/` 读配置——`config-server-dev.yml` / `config-server-test.yml` / `config-server-pro.yml`（`student.name` 分别为 `dev` / `test` / `pro`）。
 - `spring.profiles.active=git`：从**远程 git 仓库**读配置：
   `https://github.com/yht885654-cmyk/share-cloud-config.git`（分支 `main`，文件同上三份）。
+  > 本机校园网直连 GitHub 会超时、JGit 走 https 代理又会 SSL 握手失败，所以 `application-git.yml` 里的 `uri` 写的是 gh-proxy 镜像
+  > `https://gh-proxy.com/https://github.com/yht885654-cmyk/share-cloud-config.git`（指向同一个 GitHub 仓库，无需代理、可直接 git clone）；能直连 GitHub 的机器把 `uri` 换回上面原地址即可。
 - `@EnableConfigServer` + `@EnableDiscoveryClient`：config-server 自己也注册到 Eureka（`CONFIG-SERVER 10.249.138.212:8001`），供客户端按服务名发现。
 - 配置查询接口：`GET http://localhost:8001/config-server/pro` → 返回 `student.name=pro`。
 
@@ -528,6 +532,93 @@ spring:
 常见问题：
 
 - **git 模式拉不到配置**：确认 `https://github.com/yht885654-cmyk/share-cloud-config` 可访问（本机访问 GitHub 不稳定时可挂代理，或临时切回 native）；首次请求会 clone 到本机临时目录，稍等几秒再访问。
-- **改了配置没生效**：配置客户端只在启动时拉取一次，需要重启 user-client（或用 Actuator 的 refresh 能力，本仓库未开启）。
+- **改了配置没生效**：配置客户端只在启动时拉取一次；重启客户端，或者按 1218 课用 `POST :8082/actuator/refresh`（单个客户端）/ `POST :8001/actuator/busrefresh`（全部客户端，需要 RabbitMQ）刷新，详见第十三节。
 - **config-server 起不来**：检查 8001 端口是否被占用、Eureka 是否已起（`eureka-server` 先启动，因为 config-server 注册需要它）。
 - **改了远程配置**：直接改 `share-cloud-config` 仓库里的 `config-server-pro.yml` 并提交，重新访问 `:8001/config-server/pro` 即可看到新值（git 模式按 commit 取最新）。
+
+## 十三、1218 动态刷新与 Spring Cloud Bus（9.5 / 9.6 / 9.7）
+
+1218 课三个知识点：9.5 **单客户端动态刷新**（`@RefreshScope` + `POST /actuator/refresh`）→ 9.6 用 **Spring Cloud Bus** 一次通知所有客户端（`/actuator/busrefresh`，消息总线 RabbitMQ）→ 9.7 **单一职责**：把 Bus 放到配置中心 `config-server` 上，客户端只保留 `actuator` + `bus-amqp` 并订阅总线；以后只对 config-server 发一次 `POST http://localhost:8001/actuator/busrefresh`，所有配置客户端都会刷新。
+
+### 13.1 改动清单
+
+| 模块 | 改动 |
+|---|---|
+| user-client | `pom.xml` 加 `spring-cloud-starter-bus-amqp`；`UserController` 加 `@RefreshScope`；`application.yml` 加 `spring.cloud.bus.trace.enabled: true`、`spring.rabbitmq`（localhost:5672，guest/guest，virtual-host `/`）；`management.endpoints.web.exposure.include: "*"`（开放 `/actuator/refresh`、`/actuator/busrefresh` 等） |
+| message-client | `pom.xml` 加 `spring-cloud-config-client` + `spring-cloud-starter-bus-amqp`；`application.yml` 同 user-client 的配置客户端写法（`spring.config.import: "optional:configserver:"`、`name: config-server`、`profile: pro`、`discovery.enabled: true`、`service-id: config-server`）+ bus / rabbitmq；`MessageController` 加 `@RefreshScope`、`@Value("${student.name:未配置}")`，新增 `GET /message/testconfig` → `config server: student=xx`（保留 `/message/send`） |
+| config-server | `pom.xml` 加 `spring-cloud-starter-bus-amqp`（Bus 挂在配置中心，9.7）；`application.yml` 加 `spring.cloud.bus.trace.enabled: true`、`spring.rabbitmq`；`management` 暴露 `*`；`application-git.yml` 的 git uri 走 gh-proxy 镜像（见 12.1） |
+| eureka-server | `eureka.server.use-read-only-response-cache: false`、`response-cache-update-interval-ms: 1000`：关掉默认 30 秒的只读响应缓存，让刚注册的 `CONFIG-SERVER` 立即能被配置客户端发现（否则客户端会报 `No instances found of configserver (config-server)` 并回退到 `http://localhost:8888`，拿到默认值「未配置」） |
+| 启动脚本 | `start-all.ps1` 第 0 步：检测 5672，没起就自动 `E:\RabbitMQ\start-rabbitmq.bat`；`message-client` 启动前也等 `CONFIG-SERVER` 在 Eureka 变为 UP；`start-all.bat` 修复为把参数（如 `-ConfigProfile git`）透传给 ps1；注释更新 1218 |
+| 本机 RabbitMQ | `E:\RabbitMQ\etc\rabbitmq.conf` 末尾加 `deprecated_features.permit.queue_master_locator = true`（见 13.4） |
+
+`application.yml` 关键片段（user-client / message-client 相同）：
+
+```yaml
+spring:
+  config:
+    import: "optional:configserver:"
+  cloud:
+    config:
+      profile: pro
+      name: config-server
+      discovery:
+        enabled: true
+        service-id: config-server
+    bus:
+      trace:
+        enabled: true
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+```
+
+### 13.2 实测（本机 2026-12-18，`start-all.bat -ConfigProfile git`）
+
+基线（远程配置 `student.name=pro-refresh`，git commit `94acff9`）：两个客户端启动日志都拿到 `Located environment: name=config-server, profiles=[pro]`，`/user/testconfig` 与 `/message/testconfig` 都返回 `config server: student=pro-refresh`；其它接口 `/message/send`、`/user/regist`、`/consumerget` 照常 200；Eureka 注册表 `CONFIG-SERVER 8001`、`MESSAGE-CLIENT 8081`、`USER-CLIENT 8082`、`CONSUMER-FEIGN 8080` 全 UP。
+
+9.5 单客户端动态刷新（只刷 user-client）：
+
+| 步骤 | 操作 | user-client `/user/testconfig` | message-client `/message/testconfig` |
+|---|---|---|---|
+| 1 | 改远程配置 `student.name: pro-single-refresh` 并 push（commit `382f674`），`GET :8001/config-server/pro` 已是新值 | `pro-refresh`（未刷） | `pro-refresh`（未刷） |
+| 2 | `POST http://localhost:8082/actuator/refresh`（`Content-Type: application/json`，body `{}`）→ **200**，返回变更键 `["config.client.version","student.name"]` | `config server: student=pro-single-refresh` | `config server: student=pro-refresh`（**没变**，说明只刷了一个客户端） |
+
+9.7 Bus 广播刷新（一次 busrefresh 刷新全部客户端）：
+
+| 步骤 | 操作 | user-client | message-client |
+|---|---|---|---|
+| 1 | 改远程配置 `student.name: pro-bus-refresh` 并 push（commit `9ec4089`），`GET :8001/config-server/pro` 已是新值 | `pro-single-refresh`（旧） | `pro-refresh`（旧） |
+| 2 | `POST http://localhost:8001/actuator/busrefresh`（JSON，body `{}`）→ **204** | `config server: student=pro-bus-refresh` | `config server: student=pro-bus-refresh` |
+| 3 | 恢复 `student.name: pro` 并 push（commit `2d56d27`），再 `POST :8001/actuator/busrefresh` → **204** | `config server: student=pro` | `config server: student=pro` |
+
+> 两个客户端都要用 `Content-Type: application/json`、body `{}` 去 POST；不带 JSON 会返回 **415**（Spring Boot 3 的 actuator 写操作按 JSON 处理）。
+
+### 13.3 演示步骤
+
+1. 先保证 RabbitMQ 可用：`start-all.ps1` 会自动拉起本机 `E:\RabbitMQ`（或手动 `E:\RabbitMQ\start-rabbitmq.bat`，管理台 http://127.0.0.1:15672 guest/guest，能看到 `springCloudBus` 交换机和两个 `springCloudBus.anonymous.*` 队列）。
+2. `start-all.bat -ConfigProfile git` 启动全部服务（eureka-server → config-server → message-client → user-client → feign-demo；首次走远程仓库，等 30~60 秒）。
+3. 浏览器开 `http://localhost:8082/user/testconfig`、`http://localhost:8081/message/testconfig`，记下当前 `student=xx`。
+4. 改 `share-cloud-config` 仓库的 `config-server-pro.yml` 里的 `student.name` 并 push（或在本机仓库 commit 后 `git push`）。
+5. **单客户端刷新**：用 Postman 向 `http://localhost:8082/actuator/refresh` 发 `POST`（Headers: `Content-Type: application/json`，Body raw JSON `{}`）→ 200；再刷两个 testconfig，只有 user-client 变了。
+6. **广播刷新**：Postman 向 `http://localhost:8001/actuator/busrefresh` 发 `POST`（JSON `{}`）→ 204；再刷两个 testconfig，两个都变了。
+
+### 13.4 踩坑与修复记录
+
+1. **RabbitMQ 4.4 拒绝旧参数 `queue_master_locator`（最关键）**：config-server 一启动就报 `Failed to declare queue: springCloudBus.anonymous.xxx`、`NOT_FOUND - no queue 'springCloudBus.anonymous.xxx'`、`Connection reset`。看 RabbitMQ 日志 `E:\RabbitMQ\data\log\rabbit@*.log` 才知道真正原因是：`Deprecated features: queue_master_locator ... By default, this feature is not permitted anymore` → `operation queue.declare caused a connection exception internal_error`。Spring AMQP 3.1.5 / amqp-client 5.21.0 声明匿名队列时带了已弃用的 `x-queue-master-locator`，RabbitMQ 4.4 默认不允许。修复：`E:\RabbitMQ\etc\rabbitmq.conf` 加一行 `deprecated_features.permit.queue_master_locator = true`，重启 RabbitMQ（`stop-rabbitmq.bat` → `start-rabbitmq.bat`）后，config-server 日志出现 `declaring queue for inbound: springCloudBus.anonymous.xxx, bound to: springCloudBus`，不再报错，`/actuator/busrefresh` 返回 204。
+2. **配置客户端启动时找不到 config-server（`No instances found of configserver (config-server)` → 回退 `http://localhost:8888` → 「未配置」）**：Eureka server 默认有 30 秒只读响应缓存。已在 `eureka-server` 关闭 `use-read-only-response-cache` 并 1 秒刷新缓存，客户端启动即可通过 `CONFIG-SERVER` 服务名发现并拉到配置（11:31 起两次启动日志都显示 `Fetching config from server at : http://10.249.138.212:8001/`）。
+3. **本机访问 GitHub**：直连 github 超时；给 JGit 配 `spring.cloud.config.server.git.proxy.https` 后报 `SSL peer shut down incorrectly`。最终用 gh-proxy 镜像地址（同一个 GitHub 仓库）解决；远程库里新 commit 推上去后 `GET :8001/config-server/pro` 能直接看到新 `version` 与新 `student.name`。
+4. **`/actuator/refresh` 返回 415**：POST 需带 `Content-Type: application/json` 与 JSON body（`{}`）。
+5. **构建时 jar 被占用**：服务正在跑时 `mvn package` 会因 jar 文件被锁报错，先 `stop-all.bat` 再构建；构建完再 `start-all.bat`。
+6. **`start-all.bat` 不传参**：原 bat 直接调 `powershell -File start-all.ps1` 没带 `%*`，`-ConfigProfile git` 传不进去；已改成透传。
+7. **PowerShell 脚本编码**：`start-all.ps1`、`start-all.bat` 等含中文的脚本要 UTF-8（ps1 带 BOM、bat 不带 BOM + chcp 65001 + CRLF）；编辑工具改完记得补回 ps1 的 BOM。
+8. 1218 动态刷新演示结束后已把远程仓库 `config-server-pro.yml` 恢复为 `student.name: pro`。
+
+证据：`docs/screenshots/1218-动态刷新与Bus-运行证据.png`（9.5 与 9.7 的真实请求与返回汇总）；跟课笔记见 `docs/1218-动态刷新与Bus总线-跟课笔记.md`。
