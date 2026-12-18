@@ -32,6 +32,16 @@ spring:
           default:
             connect-timeout: 2000
             read-timeout: 5000
+    # 1218 lesson 9.6: Spring Cloud Bus on RabbitMQ (one busrefresh broadcast reaches every client)
+    bus:
+      trace:
+        enabled: true
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
 
 # Producer called by this consumer (looked up by service name in Eureka, no url)
 # To call a teammate's producer: change name to the teammate's Eureka service name,
@@ -91,7 +101,9 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,circuitbreakers
+        # 1218 lesson 9.5: expose all actuator endpoints, so /actuator/refresh (single client)
+        # and /actuator/busrefresh (broadcast) are available
+        include: "*"
   endpoint:
     health:
       show-details: always

@@ -9,6 +9,18 @@ spring:
     # git   : read config files from a remote git repository (remote config server, 1217 lesson 9.4)
     # override when starting: java -jar config-server-1.0.0.jar --spring.profiles.active=git
     active: native
+  # 1218 lesson 9.7 (single responsibility): Spring Cloud Bus lives on the config server.
+  # One POST http://localhost:8001/actuator/busrefresh broadcasts a refresh to every config client.
+  cloud:
+    bus:
+      trace:
+        enabled: true
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
 
 # Register into the leader's Eureka registry, so config clients can find it by service name (9.3)
 eureka:
@@ -31,7 +43,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        # 1218 lesson 9.7: expose busrefresh (and the rest of actuator) on the config server
+        include: "*"
   endpoint:
     health:
       show-details: always

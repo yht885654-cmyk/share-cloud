@@ -4,11 +4,33 @@ server:
 spring:
   application:
     name: message-client
+  config:
+    # 1217 config center: fetch configuration on startup from config-server.
+    # "optional:" keeps the app bootable when config-server is temporarily unavailable.
+    import: "optional:configserver:"
   cloud:
+    config:
+      # same config file as user-client: config-server-pro.yml -> student.name
+      profile: pro
+      name: config-server
+      # 1217 lesson 9.3: find config-server by service name in Eureka (no hard-coded address)
+      discovery:
+        enabled: true
+        service-id: config-server
     inetutils:
       # Prefer the WLAN subnet (10.249.x), so we never register a VMnet virtual adapter IP
       preferred-networks:
         - 10.249.
+    # 1218 lesson 9.6: Spring Cloud Bus on RabbitMQ (one busrefresh broadcast reaches every client)
+    bus:
+      trace:
+        enabled: true
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
 
 eureka:
   client:
@@ -23,7 +45,7 @@ eureka:
     lease-renewal-interval-in-seconds: 5
     lease-expiration-duration-in-seconds: 10
 
-# Spring Boot Actuator: /actuator/health, /actuator/info, /actuator/metrics
+# Spring Boot Actuator: expose all endpoints, including /actuator/refresh and /actuator/busrefresh
 management:
   info:
     env:
@@ -31,7 +53,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: "*"
   endpoint:
     health:
       show-details: always
@@ -40,4 +62,4 @@ info:
   app:
     name: message-client
     port: 8081
-    description: Producer service (Eureka client)
+    description: Producer service (Eureka client + config client + Spring Cloud Bus)
