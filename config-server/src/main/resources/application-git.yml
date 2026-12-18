@@ -9,7 +9,9 @@ spring:
           default-label: main
           timeout: 15
           # 本机校园网直连 GitHub 不通，JGit fetch 走本机代理（FlClash 127.0.0.1:7890）；
-          # 网络能直连 GitHub 的机器请把下面 proxy 两行注释掉（或改端口）
+          # 网络能直连 GitHub 的机器请把下面 proxy 段注释掉（或改端口）
+          # 注意 Spring Cloud Config 的 proxy 是按协议分组的：git.proxy.<http|https>.host/port
           proxy:
-            host: 127.0.0.1
-            port: 7890
+            https:
+              host: 127.0.0.1
+              port: 7890
