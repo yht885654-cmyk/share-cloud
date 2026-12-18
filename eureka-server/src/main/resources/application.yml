@@ -20,6 +20,11 @@ eureka:
   server:
     enable-self-preservation: false
     eviction-interval-timer-in-ms: 5000
+    # 1218 demo tuning: disable the read-only response cache and refresh often,
+    # so a client that starts right after config-server registers can discover it
+    # immediately (otherwise the 30s cache makes config clients fall back to :8888)
+    use-read-only-response-cache: false
+    response-cache-update-interval-ms: 1000
   instance:
     prefer-ip-address: true
 
