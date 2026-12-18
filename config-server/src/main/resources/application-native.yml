@@ -1,0 +1,8 @@
+# 1217 lesson 9.1: local config server (native profile)
+# Reads configuration files from classpath:/properties/ inside this jar.
+spring:
+  cloud:
+    config:
+      server:
+        native:
+          searchLocations: classpath:/properties/
