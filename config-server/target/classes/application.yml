@@ -1,0 +1,14 @@
+
+server:
+  port: 8001
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native #本地resources中维护配置信息
+  cloud:
+    config:
+      server:
+        native:
+          searchLocations: classpath:/properties/ #配置文件所在的路径

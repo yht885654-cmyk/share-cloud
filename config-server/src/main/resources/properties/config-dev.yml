@@ -1,0 +1,7 @@
+student:
+  name: dev
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://10.249.138.212:8001/eureka

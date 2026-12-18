@@ -1,3 +1,4 @@
+
 server:
   port: 8001
 
@@ -5,39 +6,9 @@ spring:
   application:
     name: config-server
   profiles:
-    # native: read config files from classpath:/properties/ (local config server, 1217 lesson 9.1)
-    # git   : read config files from a remote git repository (remote config server, 1217 lesson 9.4)
-    # override when starting: java -jar config-server-1.0.0.jar --spring.profiles.active=git
-    active: native
-
-# Register into the leader's Eureka registry, so config clients can find it by service name (9.3)
-eureka:
-  client:
-    service-url:
-      defaultZone: http://admin:123456@localhost:8761/eureka/
-    fetch-registry: true
-    register-with-eureka: true
-  instance:
-    prefer-ip-address: true
-    instance-id: ${spring.cloud.client.ip-address}:${server.port}
-    lease-renewal-interval-in-seconds: 5
-    lease-expiration-duration-in-seconds: 10
-
-# Spring Boot Actuator: /actuator/health, /actuator/info, /actuator/metrics
-management:
-  info:
-    env:
-      enabled: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics
-  endpoint:
-    health:
-      show-details: always
-
-info:
-  app:
-    name: config-server
-    port: 8001
-    description: Config center server (native local properties / git remote repository)
+    active: native #本地resources中维护配置信息
+  cloud:
+    config:
+      server:
+        native:
+          searchLocations: classpath:/properties/ #配置文件所在的路径
