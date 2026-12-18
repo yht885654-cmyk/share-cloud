@@ -4,4 +4,4 @@ student:
 eureka:
   client:
     service-url:
-      defaultZone: http://10.249.138.212:8001/eureka
+      defaultZone: http://admin:123456@localhost:8761/eureka/

@@ -1,7 +1,7 @@
-# Spring Cloud 小组协作工程（Eureka + OpenFeign + Resilience4j 熔断降级）
+# Spring Cloud 小组协作工程（Eureka + OpenFeign + Resilience4j + Config 配置中心）
 
 一个 Maven 父子工程，演示用 GitHub 进行小组协作开发：用 Eureka 搭建服务注册中心，生产服务注册、消费服务发现并通过 OpenFeign 远程调用，
-再在消费服务上用 Resilience4j 做熔断、降级。
+再在消费服务上用 Resilience4j 做熔断、降级；1217 课又加上了配置中心（本地 native / 远程 git 两种配置来源）。
 
 | 模块 | 端口 | 说明 |
 |---|---|---|
@@ -10,8 +10,9 @@
 | message-client | 8081 | 生产服务（消息服务）：Eureka 客户端，提供 `/message/send` 接口 |
 | user-client | 8082 | 消费服务（用户服务）：Eureka 客户端 + OpenFeign 调用生产服务 + Resilience4j 熔断降级 |
 | feign-demo | 8080 | 1214 课 7.2 结合 Eureka 的 Feign 演示：Eureka 客户端，按服务名 `message-client` 调用生产服务 |
+| config-server | 8001 | 1217 配置中心服务端：`native` 读本地 `classpath:/properties/`，`git` 读远程仓库 `share-cloud-config`；同时注册到 Eureka |
 
-技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、JDK 17、Maven 父子工程。
+技术栈：Spring Boot 3.3.0、Spring Cloud 2023.0.3、Eureka、OpenFeign、Spring Cloud CircuitBreaker（Resilience4j）、Spring Cloud Config、JDK 17、Maven 父子工程。
 
 与作业要求的对应关系：
 
@@ -23,6 +24,7 @@
 | 4. 使用 Feign 实现服务调用 | `user-client` 的 `FeignMessageController`（按服务名调用 + 熔断降级）；`feign-demo`（Eureka + Feign 基础演示，按服务名调用） |
 | 5. 熔断降级（1215 课） | `user-client` 的 Resilience4j 配置 + `@CircuitBreaker` + `MessageClientFallbackFactory` |
 | 6. 1217 config 配置中心（组长部分） | `eureka-server` 加 Spring Security（admin / 123456，8761）；三个客户端 `defaultZone` 带账号；组员 A/B 的 config-server 接入模板与联调步骤见 [docs/1217-组长交付-eureka-server接入说明.md](docs/1217-组长交付-eureka-server接入说明.md) |
+| 7. 1217 config 配置中心（本地 + 远程两版） | `config-server`（8001，native 本地 / git 远程两套 profile）；`user-client` 作为配置客户端（`spring.config.import` + Eureka 发现 config-server），`/user/testconfig` 返回配置文件里的 `student.name`；详见第十二节 |
 
 ## 一、工程搭建
 
@@ -329,9 +331,11 @@ public class MessageClientFallbackFactory implements FallbackFactory<FeignMessag
 方式一（脚本，推荐）：
 
 ```
-双击 start-all.bat      # 检查 jar（缺则自动 mvn package）→ 依次启动 eureka-server(8761) → message-client(8081)
-                        #   → 等 MESSAGE-CLIENT 在 Eureka 注册成功 → user-client(8082) → feign-demo(8080)
-双击 stop-all.bat       # 停止以上四个服务（按 jar 名精确匹配，不误伤其它 java 进程）
+双击 start-all.bat      # 检查 jar（缺则自动 mvn package）→ 依次启动 eureka-server(8761) → config-server(8001，默认 native)
+                        #   → message-client(8081) → 等 CONFIG-SERVER、MESSAGE-CLIENT 在 Eureka 注册成功
+                        #   → user-client(8082) → feign-demo(8080)
+start-all.bat -ConfigProfile git   # config-server 改用远程 git 仓库配置（默认 native 本地配置）
+双击 stop-all.bat       # 停止以上五个服务（按 jar 名精确匹配，不误伤其它 java 进程）
 ```
 
 方式二（IDEA / 命令行）：
@@ -339,6 +343,8 @@ public class MessageClientFallbackFactory implements FallbackFactory<FeignMessag
 ```
 mvn -DskipTests clean package
 java -jar eureka-server/target/eureka-server-1.0.0.jar
+java -jar config-server/target/config-server-1.0.0.jar                              # 默认 native 本地配置
+java -jar config-server/target/config-server-1.0.0.jar --spring.profiles.active=git  # 改为远程 git 配置（二选一）
 java -jar message-client/target/message-client-1.0.0.jar
 java -jar user-client/target/user-client-1.0.0.jar
 java -jar feign-demo/target/feign-demo-1.0.0.jar
@@ -379,8 +385,16 @@ java -jar feign-demo/target/feign-demo-1.0.0.jar
 
 ```
 share-cloud/
-├── pom.xml                     父工程（eureka-server / message-client / user-client / feign-demo）
-├── eureka-server/              注册中心（8761）
+├── pom.xml                     父工程（eureka-server / message-client / user-client / feign-demo / config-server）
+├── eureka-server/              注册中心（8761，账号 admin / 123456）
+├── config-server/              1217 配置中心（8001）
+│   └── src/main/
+│       ├── java/com/yht/config/ConfigServerApplication.java（@EnableConfigServer + @EnableDiscoveryClient）
+│       └── resources/
+│           ├── application.yml            公共配置（端口、Eureka、Actuator）
+│           ├── application-native.yml     本地配置：classpath:/properties/
+│           ├── application-git.yml        远程配置：github.com/yht885654-cmyk/share-cloud-config
+│           └── properties/config-server-{dev,test,pro}.yml   student.name = dev / test / pro
 ├── message-client/             生产服务（8081）
 │   └── src/main/java/com/yht/message/
 │       ├── MessageClientApplication.java
@@ -393,7 +407,7 @@ share-cloud/
 │       ├── feign/FeignMessageController.java      @FeignClient(name = "message-client", fallbackFactory = …)
 │       └── component/MessageClientFallbackFactory.java
 ├── feign-demo/                 1214 课 7.2 结合 Eureka 的 Feign 演示（8080，按服务名 message-client 调用）
-├── docs/                       说明文档与运行截图（eureka-8761、feign-consumerget、user-regist-ok/fallback/open）
+├── docs/                       说明文档与运行截图（eureka-8761、feign-consumerget、user-regist-ok/fallback/open、1217-*）
 ├── start-all.bat / stop-all.bat（+ .ps1）
 ├── sync.bat / sync.ps1 / sync-hidden.vbs   三方自动同步
 └── README.md
@@ -454,3 +468,66 @@ GET http://localhost:8082/actuator/circuitbreakers
 
 组员怎么接（config-server 注册到组长 eureka、客户端用服务名发现 config-server、本地/远程两版 yaml 模板、联调步骤），见
 **[docs/1217-组长交付-eureka-server接入说明.md](docs/1217-组长交付-eureka-server接入说明.md)**。
+
+## 十二、1217 配置中心：config-server（本地 / 远程）+ 配置客户端
+
+按 1217 课 9.1～9.4 在本仓库把配置中心补齐（`config-server` 模块 + `user-client` 作为配置客户端）。
+
+### 12.1 config-server（8001）
+
+- `spring.profiles.active=native`（默认）：从**本地** `classpath:/properties/` 读配置——`config-server-dev.yml` / `config-server-test.yml` / `config-server-pro.yml`（`student.name` 分别为 `dev` / `test` / `pro`）。
+- `spring.profiles.active=git`：从**远程 git 仓库**读配置：
+  `https://github.com/yht885654-cmyk/share-cloud-config.git`（分支 `main`，文件同上三份）。
+- `@EnableConfigServer` + `@EnableDiscoveryClient`：config-server 自己也注册到 Eureka（`CONFIG-SERVER 10.249.138.212:8001`），供客户端按服务名发现。
+- 配置查询接口：`GET http://localhost:8001/config-server/pro` → 返回 `student.name=pro`。
+
+### 12.2 配置客户端：user-client（8082）
+
+- `pom.xml` 加 `spring-cloud-config-client`；
+- `application.yml`：
+
+```yaml
+spring:
+  config:
+    import: "optional:configserver:"
+  cloud:
+    config:
+      profile: pro
+      name: config-server
+      discovery:
+        enabled: true
+        service-id: config-server
+```
+
+- `UserController` 增加 `@Value("${student.name:未配置}") private String name;` 和 `GET /user/testconfig` → `config server: student=pro`。
+- 说明：`optional:` 表示配置中心暂时不可用时应用仍能启动（此时拿到默认值）；`discovery.service-id: config-server` 对应 9.3 单节点故障的解决思路——**不写死 `http://localhost:8001`**，由 Eureka 把服务名解析成实际地址。
+
+### 12.3 实测（本机 2026-12-18 实跑）
+
+| 场景 | 请求 | 结果 |
+|---|---|---|
+| native 本地配置 | `GET :8001/config-server/pro` | 200，`propertySources[0].name = classpath:/properties/config-server-pro.yml`，`student.name = pro` |
+| native 下配置客户端 | `GET :8082/user/testconfig` | 200，`config server: student=pro` |
+| 客户端如何找到配置中心 | user-client 启动日志 | `Fetching config from server at : http://10.249.138.212:8001/`（来自 Eureka 服务名 `CONFIG-SERVER`，不是写死地址） |
+| git 远程配置 | config-server 以 `--spring.profiles.active=git` 启动后 `GET :8001/config-server/pro` | 200，`version = 6520398…`（git commit id），`propertySources[0].name = https://github.com/yht885654-cmyk/share-cloud-config.git/config-server-pro.yml`，`student.name = pro` |
+| git 下重启配置客户端 | `GET :8082/user/testconfig` | 200，`config server: student=pro`，日志 `Located environment: name=config-server, profiles=[pro], version=6520398…` |
+| 其它接口回归 | `:8081/message/send`、`:8082/user/regist`、`:8080/consumerget` | 全部 200，返回与之前一致 |
+| Eureka 注册表 | `GET :8761/eureka/apps`（admin:123456） | `CONFIG-SERVER :8001`、`MESSAGE-CLIENT :8081`、`USER-CLIENT :8082`、`CONSUMER-FEIGN :8080` 均 UP |
+
+运行截图：`docs/screenshots/1217-user-testconfig.png`、`docs/screenshots/1217-config-server-git-json.png`、`docs/screenshots/1217-eureka-with-config-server.png`。
+
+### 12.4 演示步骤
+
+1. 跑**本地配置**：双击 `start-all.bat`（或 `start-all.bat -ConfigProfile native`），浏览器看 `http://localhost:8082/user/testconfig` → `config server: student=pro`；
+   看 `http://localhost:8001/config-server/pro` → `propertySources` 来源是 `classpath:/properties/config-server-pro.yml`。
+2. 跑**远程配置**：`start-all.bat -ConfigProfile git`（等价于 `java -jar config-server-1.0.0.jar --spring.profiles.active=git`，再重启 user-client），
+   看 `http://localhost:8001/config-server/pro` → 来源变成 `https://github.com/yht885654-cmyk/share-cloud-config.git/config-server-pro.yml` 且带 git `version`；`http://localhost:8082/user/testconfig` 仍返回 `student=pro`。
+3. 想换环境：把 `user-client` 的 `spring.cloud.config.profile` 改成 `dev`/`test`（改完重启 user-client），`/user/testconfig` 会变成 `dev` / `test`；需要同时有对应的 `config-server-dev.yml` / `config-server-test.yml`（本仓库和远程仓库都已备好）。
+4. 单节点故障思路验证：`config-server` 注册到 Eureka 后，把配置中心地址在客户端里只保留 `service-id`（本仓库写法）；`config-server` 重新注册/换 IP，客户端靠 Eureka 拿到新地址，不需要改配置。
+
+常见问题：
+
+- **git 模式拉不到配置**：确认 `https://github.com/yht885654-cmyk/share-cloud-config` 可访问（本机访问 GitHub 不稳定时可挂代理，或临时切回 native）；首次请求会 clone 到本机临时目录，稍等几秒再访问。
+- **改了配置没生效**：配置客户端只在启动时拉取一次，需要重启 user-client（或用 Actuator 的 refresh 能力，本仓库未开启）。
+- **config-server 起不来**：检查 8001 端口是否被占用、Eureka 是否已起（`eureka-server` 先启动，因为 config-server 注册需要它）。
+- **改了远程配置**：直接改 `share-cloud-config` 仓库里的 `config-server-pro.yml` 并提交，重新访问 `:8001/config-server/pro` 即可看到新值（git 模式按 commit 取最新）。
