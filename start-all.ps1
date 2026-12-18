@@ -1,8 +1,15 @@
 ﻿# 启动 share-cloud 全部服务：
-#   eureka-server 8761  → 注册中心
+#   eureka-server 8761  → 注册中心（admin / 123456）
+#   config-server 8001  → 1217 配置中心（native = 本地 classpath:/properties/；git = 远程仓库）
 #   message-client 8081 → 生产服务（Eureka 客户端，提供 /message/send、/producerget）
-#   user-client  8082 → 消费服务（Eureka 客户端，OpenFeign 调用 message-client，带 Resilience4j 熔断降级）
+#   user-client  8082 → 消费服务（Eureka 客户端 + 配置客户端，OpenFeign 调用 message-client，带 Resilience4j 熔断降级）
 #   feign-demo   8080 → 1214 课 7.1 基础 Feign 演示（用 url 直连生产服务 http://localhost:8081/producerget）
+# 用法：start-all.bat                 （默认 config-server 用 native 本地配置）
+#       start-all.bat -ConfigProfile git   （config-server 改用远程 git 仓库的配置）
+param(
+    [ValidateSet("native", "git")]
+    [string]$ConfigProfile = "native"
+)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -15,8 +22,9 @@ $eurekaHeaders = @{ Authorization = $eurekaAuth }
 
 $apps = @(
     @{ Name = "eureka-server";  Jar = "eureka-server\target\eureka-server-1.0.0.jar";   Port = 8761; Health = "http://localhost:8761/" },
+    @{ Name = "config-server";  Jar = "config-server\target\config-server-1.0.0.jar";   Port = 8001; Health = "http://localhost:8001/config-server/pro"; ExtraArgs = @("--spring.profiles.active=$ConfigProfile") },
     @{ Name = "message-client"; Jar = "message-client\target\message-client-1.0.0.jar"; Port = 8081; Health = "http://localhost:8081/message/send" },
-    @{ Name = "user-client";    Jar = "user-client\target\user-client-1.0.0.jar";       Port = 8082; Health = "http://localhost:8082/user/regist"; WaitEureka = "MESSAGE-CLIENT" },
+    @{ Name = "user-client";    Jar = "user-client\target\user-client-1.0.0.jar";       Port = 8082; Health = "http://localhost:8082/user/regist"; WaitEureka = @("CONFIG-SERVER", "MESSAGE-CLIENT") },
     @{ Name = "feign-demo";     Jar = "feign-demo\target\feign-demo-1.0.0.jar";         Port = 8080; Health = "http://localhost:8080/consumerget" }
 )
 
@@ -33,17 +41,18 @@ Write-Host "[2/2] 启动服务 ..."
 foreach ($app in $apps) {
     # 需要等某个依赖服务在 Eureka 注册完成后再启动当前服务（消费服务启动时要从注册表拿到生产服务）
     if ($app.WaitEureka) {
-        $appName = $app.WaitEureka
-        $registered = $false
-        for ($i = 1; $i -le 60; $i++) {
-            try {
-                $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -Headers $eurekaHeaders -UseBasicParsing -TimeoutSec 3
-                if ($r.StatusCode -eq 200) { $registered = $true; break }
-            } catch { }
-            Start-Sleep -Seconds 1
+        foreach ($appName in $app.WaitEureka) {
+            $registered = $false
+            for ($i = 1; $i -le 60; $i++) {
+                try {
+                    $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -Headers $eurekaHeaders -UseBasicParsing -TimeoutSec 3
+                    if ($r.StatusCode -eq 200) { $registered = $true; break }
+                } catch { }
+                Start-Sleep -Seconds 1
+            }
+            if ($registered) { Write-Host ("      " + $appName + " 已在 Eureka 注册，继续启动 " + $app.Name) }
+            else { Write-Host ("      等待 " + $appName + " 注册超时，继续启动 " + $app.Name) }
         }
-        if ($registered) { Write-Host ("      " + $appName + " 已在 Eureka 注册，继续启动 " + $app.Name) }
-        else { Write-Host ("      等待 " + $appName + " 注册超时，继续启动 " + $app.Name) }
     }
 
     $jar = Join-Path $PSScriptRoot $app.Jar
@@ -53,7 +62,9 @@ foreach ($app in $apps) {
     else {
         $out = Join-Path $logs ($app.Name + ".out.log")
         $err = Join-Path $logs ($app.Name + ".err.log")
-        $proc = Start-Process -FilePath "java" -ArgumentList "-jar", "`"$jar`"" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        $argList = @("-jar", "`"$jar`"")
+        if ($app.ExtraArgs) { $argList += $app.ExtraArgs }
+        $proc = Start-Process -FilePath "java" -ArgumentList $argList -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         Write-Host ("      " + $app.Name + " PID=" + $proc.Id + "，端口 " + $app.Port)
 
         $ok = $false
@@ -68,8 +79,10 @@ foreach ($app in $apps) {
 
 Write-Host ""
 Write-Host "注册中心：http://localhost:8761  （Eureka 控制台登录账号 admin / 123456）"
+Write-Host "配置中心：http://localhost:8001/config-server/pro  （当前配置来源：" + $ConfigProfile + "）"
 Write-Host "生产服务：http://localhost:8081/message/send"
 Write-Host "消费服务（Feign + 熔断降级）：http://localhost:8082/user/regist"
+Write-Host "配置读取验证：http://localhost:8082/user/testconfig"
 Write-Host "基础 Feign 演示：http://localhost:8080/consumerget"
 Write-Host ""
 Write-Host "熔断降级演示：先确认 http://localhost:8082/user/regist 正常返回；"
