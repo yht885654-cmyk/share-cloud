@@ -27,6 +27,11 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
+        <!-- 配置中心客户端（1217 课 9.2 / 9.3）：启动时从 config-server 拉取配置 -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-config-client</artifactId>
+        </dependency>
         <!-- resilience4j 熔断降级的核心依赖 -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>

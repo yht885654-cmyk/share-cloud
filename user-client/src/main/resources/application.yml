@@ -4,7 +4,20 @@ server:
 spring:
   application:
     name: user-client
+  config:
+    # 1217 config center: fetch configuration on startup from config-server.
+    # The "optional:" prefix means the application can still start when config-server is unavailable.
+    import: "optional:configserver:"
   cloud:
+    config:
+      # 1217 lesson 9.2: profile to fetch and the application name used to locate the config file
+      # (config-server-pro.yml -> config-server + pro)
+      profile: pro
+      name: config-server
+      # 1217 lesson 9.3 single-node failure solution: discover config-server by service name in Eureka
+      discovery:
+        enabled: true
+        service-id: config-server
     inetutils:
       # Prefer the WLAN subnet (10.249.x), so we never register a VMnet virtual adapter IP
       preferred-networks:

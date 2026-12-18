@@ -1,0 +1,10 @@
+# 1217 lesson 9.4: remote config server (git profile)
+# Reads configuration files from the remote git repository below.
+spring:
+  cloud:
+    config:
+      server:
+        git:
+          uri: https://github.com/yht885654-cmyk/share-cloud-config.git
+          default-label: main
+          timeout: 15
