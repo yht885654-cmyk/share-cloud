@@ -8,3 +8,8 @@ spring:
           uri: https://github.com/yht885654-cmyk/share-cloud-config.git
           default-label: main
           timeout: 15
+          # 本机校园网直连 GitHub 不通，JGit fetch 走本机代理（FlClash 127.0.0.1:7890）；
+          # 网络能直连 GitHub 的机器请把下面 proxy 两行注释掉（或改端口）
+          proxy:
+            host: 127.0.0.1
+            port: 7890
