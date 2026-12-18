@@ -5,13 +5,10 @@ spring:
     config:
       server:
         git:
-          uri: https://github.com/yht885654-cmyk/share-cloud-config.git
+          # 远程仓库（GitHub）：https://github.com/yht885654-cmyk/share-cloud-config.git
+          # 本机校园网直连 GitHub 超时，JGit 走 https 代理又会 SSL 握手失败，
+          # 所以这里用 gh-proxy 的镜像地址（同样指向上面的 GitHub 仓库，无需代理、可直接 git clone）。
+          # 如果你所在网络能直连 GitHub，把 uri 换回上面的原地址即可。
+          uri: https://gh-proxy.com/https://github.com/yht885654-cmyk/share-cloud-config.git
           default-label: main
           timeout: 15
-          # 本机校园网直连 GitHub 不通，JGit fetch 走本机代理（FlClash 127.0.0.1:7890）；
-          # 网络能直连 GitHub 的机器请把下面 proxy 段注释掉（或改端口）
-          # 注意 Spring Cloud Config 的 proxy 是按协议分组的：git.proxy.<http|https>.host/port
-          proxy:
-            https:
-              host: 127.0.0.1
-              port: 7890
