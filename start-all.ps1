@@ -1,4 +1,4 @@
-﻿# 启动 share-cloud 全部服务：
+# 启动 share-cloud 全部服务：
 #   eureka-server 8761  → 注册中心（admin / 123456）
 #   config-server 8001  → 1217 配置中心（native = 本地 classpath:/properties/；git = 远程仓库）
 #   message-client 8081 → 生产服务（Eureka 客户端，提供 /message/send、/producerget）
@@ -46,11 +46,12 @@ foreach ($app in $apps) {
             for ($i = 1; $i -le 60; $i++) {
                 try {
                     $r = Invoke-WebRequest ("http://localhost:8761/eureka/apps/" + $appName) -Headers $eurekaHeaders -UseBasicParsing -TimeoutSec 3
-                    if ($r.StatusCode -eq 200) { $registered = $true; break }
+                    # 必须等实例状态变成 UP 才算注册完成：刚注册时是 STARTING，配置客户端此时拉注册表会查不到 config-server
+                    if ($r.StatusCode -eq 200 -and $r.Content -match '<status>UP</status>') { $registered = $true; break }
                 } catch { }
                 Start-Sleep -Seconds 1
             }
-            if ($registered) { Write-Host ("      " + $appName + " 已在 Eureka 注册，继续启动 " + $app.Name) }
+            if ($registered) { Write-Host ("      " + $appName + " 已在 Eureka 注册（UP），继续启动 " + $app.Name); Start-Sleep -Seconds 2 }
             else { Write-Host ("      等待 " + $appName + " 注册超时，继续启动 " + $app.Name) }
         }
     }
